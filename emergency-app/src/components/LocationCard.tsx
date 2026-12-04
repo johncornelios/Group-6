@@ -1,80 +1,49 @@
-import React from "react";
-import {
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from "react-native";
-import { router } from "expo-router";
+import React from 'react';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { EmergencyButton } from './EmergencyButton';
 
-export default function LocationCard() {
+type LocationCardProps = {
+  location: string;
+  onChangeLocation: (text: string) => void;
+  onFetchGps: () => void;
+};
+
+export function LocationCard({
+  location,
+  onChangeLocation,
+  onFetchGps,
+}: LocationCardProps) {
   return (
-    <TouchableOpacity
-      style={styles.card}
-      onPress={() => router.push("/explore")}
-    >
-      <Text style={styles.icon}>📍</Text>
-
-      <View style={styles.info}>
-        <Text style={styles.label}>
-          LOCATION
-        </Text>
-
-        <Text style={styles.title}>
-          Location Service
-        </Text>
-
-        <Text style={styles.description}>
-          Open location tools to check your position.
-        </Text>
+    <View style={styles.box}>
+      <Text style={styles.label}>Current Incident Location</Text>
+      <TextInput
+        style={styles.input}
+        value={location}
+        onChangeText={onChangeLocation}
+        placeholder="Enter address or fetch GPS coordinates"
+      />
+      <View style={styles.btnWrap}>
+        <EmergencyButton
+          label="Use Current GPS Location"
+          variant="secondary"
+          onPress={onFetchGps}
+        />
       </View>
-
-      <Text style={styles.arrow}>›</Text>
-    </TouchableOpacity>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 15,
-    padding: 17,
-    marginTop: 15,
-    flexDirection: "row",
-    alignItems: "center",
-    elevation: 2,
+  box: { marginBottom: 10 },
+  label: { fontSize: 13, fontWeight: '700', color: '#374151', marginBottom: 6 },
+  input: {
+    borderWidth: 1,
+    borderColor: '#d1d5db',
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 8,
+    backgroundColor: '#fff',
+    fontSize: 14,
   },
-
-  icon: {
-    fontSize: 28,
-    marginRight: 13,
-  },
-
-  info: {
-    flex: 1,
-  },
-
-  label: {
-    fontSize: 10,
-    fontWeight: "bold",
-    color: "#9CA3AF",
-  },
-
-  title: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#111827",
-    marginTop: 3,
-  },
-
-  description: {
-    fontSize: 12,
-    color: "#6B7280",
-    marginTop: 3,
-  },
-
-  arrow: {
-    fontSize: 27,
-    color: "#9CA3AF",
-  },
+  btnWrap: { flexDirection: 'row' },
 });

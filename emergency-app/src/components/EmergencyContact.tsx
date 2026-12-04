@@ -1,87 +1,55 @@
-import React from "react";
-import {
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import React from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { EmergencyButton } from './EmergencyButton';
 
-export default function EmergencyContact() {
+type EmergencyContactProps = {
+  userName: string;
+  bloodType: string;
+  medicalNotes: string;
+  contactName: string;
+  phone: string;
+  relationship?: string;
+  onCall: () => void;
+};
+
+export function EmergencyContact({
+  userName,
+  bloodType,
+  medicalNotes,
+  contactName,
+  phone,
+  relationship = 'Emergency Contact',
+  onCall,
+}: EmergencyContactProps) {
   return (
     <View style={styles.card}>
-      <Text style={styles.icon}>👤</Text>
-
-      <View style={styles.info}>
-        <Text style={styles.label}>
-          TRUSTED CONTACT
-        </Text>
-
-        <Text style={styles.title}>
-          No contact added
-        </Text>
-
-        <Text style={styles.description}>
-          Add a trusted person for emergencies.
-        </Text>
-      </View>
-
-      <TouchableOpacity style={styles.button}>
-        <Text style={styles.buttonText}>
-          Add
-        </Text>
-      </TouchableOpacity>
+      <Text style={styles.row}>
+        <Text style={styles.bold}>User:</Text> {userName || 'Not set'} •{' '}
+        <Text style={styles.bold}>Blood:</Text> {bloodType || '—'}
+      </Text>
+      <Text style={styles.row}>
+        <Text style={styles.bold}>Medical Notes:</Text> {medicalNotes || 'None listed'}
+      </Text>
+      <Text style={styles.row}>
+        <Text style={styles.bold}>{relationship}:</Text>{' '}
+        {contactName || 'Not set'} ({phone || 'No number'})
+      </Text>
+      {!!phone && (
+        <View style={styles.callWrap}>
+          <EmergencyButton
+            label={`Call ${contactName || 'Emergency Contact'}`}
+            variant="success"
+            onPress={onCall}
+          />
+        </View>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 15,
-    padding: 17,
-    marginTop: 15,
-    flexDirection: "row",
-    alignItems: "center",
-    elevation: 2,
-  },
-
-  icon: {
-    fontSize: 28,
-    marginRight: 12,
-  },
-
-  info: {
-    flex: 1,
-  },
-
-  label: {
-    fontSize: 10,
-    fontWeight: "bold",
-    color: "#9CA3AF",
-  },
-
-  title: {
-    fontSize: 15,
-    fontWeight: "bold",
-    color: "#111827",
-    marginTop: 3,
-  },
-
-  description: {
-    fontSize: 11,
-    color: "#6B7280",
-    marginTop: 3,
-  },
-
-  button: {
-    backgroundColor: "#FEE2E2",
-    borderRadius: 8,
-    paddingHorizontal: 13,
-    paddingVertical: 8,
-  },
-
-  buttonText: {
-    color: "#B91C1C",
-    fontWeight: "bold",
-  },
+  card: { marginTop: 4 },
+  row: { fontSize: 14, color: '#374151', marginBottom: 6 },
+  bold: { fontWeight: '700', color: '#111827' },
+  callWrap: { flexDirection: 'row', marginTop: 8 },
 });

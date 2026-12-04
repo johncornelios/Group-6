@@ -1,55 +1,43 @@
-import React from "react";
-import {
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-} from "react-native";
-import { router } from "expo-router";
+import React from 'react';
+import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { EmergencyButton } from './EmergencyButton';
 
-export default function EvidenceCard() {
+type EvidenceCardProps = {
+  photoUri: string | null;
+  onCapturePhoto: () => void;
+  onRemovePhoto: () => void;
+};
+
+export function EvidenceCard({
+  photoUri,
+  onCapturePhoto,
+  onRemovePhoto,
+}: EvidenceCardProps) {
   return (
-    <TouchableOpacity
-      style={styles.card}
-      onPress={() => router.push("/camera" as any)}
-    >
-      <Text style={styles.icon}>📷</Text>
-
-      <Text style={styles.title}>
-        Emergency Evidence
-      </Text>
-
-      <Text style={styles.description}>
-        Capture photos or videos that may help document
-        an emergency.
-      </Text>
-    </TouchableOpacity>
+    <View style={styles.box}>
+      <View style={styles.btnWrap}>
+        <EmergencyButton
+          label={photoUri ? 'Retake Photo Evidence' : 'Capture Photo Evidence'}
+          variant="secondary"
+          onPress={onCapturePhoto}
+        />
+      </View>
+      {!!photoUri && (
+        <View style={styles.previewWrap}>
+          <Image source={{ uri: photoUri }} style={styles.image} />
+          <TouchableOpacity onPress={onRemovePhoto}>
+            <Text style={styles.remove}>Remove Photo Evidence</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 15,
-    padding: 18,
-    marginTop: 15,
-    elevation: 2,
-  },
-
-  icon: {
-    fontSize: 30,
-  },
-
-  title: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#111827",
-    marginTop: 7,
-  },
-
-  description: {
-    fontSize: 12,
-    color: "#6B7280",
-    marginTop: 4,
-    lineHeight: 18,
-  },
+  box: { marginBottom: 12 },
+  btnWrap: { flexDirection: 'row' },
+  previewWrap: { marginTop: 8, alignItems: 'center' },
+  image: { width: '100%', height: 180, borderRadius: 8, marginBottom: 6 },
+  remove: { color: '#dc2626', fontWeight: '700', fontSize: 13 },
 });

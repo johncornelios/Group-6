@@ -1,53 +1,38 @@
-import React from "react";
-import {
-  Alert,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-} from "react-native";
+import React from 'react';
+import { StyleSheet, Text, TouchableOpacity } from 'react-native';
 
-import { createEmergency } from "../services/emergencyService";
+type EmergencyButtonProps = {
+  label: string;
+  onPress: () => void;
+  variant?: 'primary' | 'secondary' | 'success';
+  disabled?: boolean;
+};
 
-export default function EmergencyButton() {
-  async function handleEmergency() {
-    Alert.alert(
-      "Emergency Alert",
-      "Are you sure you want to send an emergency alert?",
-      [
-        {
-          text: "Cancel",
-          style: "cancel",
-        },
-        {
-          text: "Send Alert",
-          style: "destructive",
-          onPress: async () => {
-            await createEmergency({ type: "general" });
-
-            Alert.alert(
-              "Alert Recorded",
-              "Your emergency information has been saved."
-            );
-          },
-        },
-      ]
-    );
-  }
-
+export function EmergencyButton({
+  label,
+  onPress,
+  variant = 'primary',
+  disabled = false,
+}: EmergencyButtonProps) {
   return (
     <TouchableOpacity
-      style={styles.button}
-      onPress={handleEmergency}
-      activeOpacity={0.8}
+      style={[
+        styles.button,
+        variant === 'primary' && styles.primary,
+        variant === 'secondary' && styles.secondary,
+        variant === 'success' && styles.success,
+        disabled && styles.disabled,
+      ]}
+      onPress={onPress}
+      disabled={disabled}
     >
-      <Text style={styles.icon}>🚨</Text>
-
-      <Text style={styles.title}>
-        EMERGENCY
-      </Text>
-
-      <Text style={styles.subtitle}>
-        Tap to request help
+      <Text
+        style={[
+          styles.text,
+          variant === 'secondary' ? styles.secondaryText : styles.lightText,
+        ]}
+      >
+        {label}
       </Text>
     </TouchableOpacity>
   );
@@ -55,28 +40,23 @@ export default function EmergencyButton() {
 
 const styles = StyleSheet.create({
   button: {
-    backgroundColor: "#B91C1C",
-    borderRadius: 18,
-    padding: 25,
-    alignItems: "center",
-    marginTop: 20,
-    elevation: 5,
+    flex: 1,
+    minWidth: 145,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-
-  icon: {
-    fontSize: 40,
+  primary: { backgroundColor: '#dc2626' },
+  secondary: {
+    backgroundColor: '#f1f5f9',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
   },
-
-  title: {
-    color: "#FFFFFF",
-    fontSize: 23,
-    fontWeight: "bold",
-    marginTop: 5,
-  },
-
-  subtitle: {
-    color: "#FECACA",
-    fontSize: 13,
-    marginTop: 4,
-  },
+  success: { backgroundColor: '#16a34a' },
+  disabled: { opacity: 0.6 },
+  text: { fontWeight: '700', fontSize: 14, textAlign: 'center' },
+  lightText: { color: '#fff' },
+  secondaryText: { color: '#1e293b' },
 });
