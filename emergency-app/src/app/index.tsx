@@ -1,443 +1,656 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
-  Alert,
-  FlatList,
-  Linking,
-  Platform,
+  SafeAreaView,
   ScrollView,
-  StyleSheet,
+  View,
   Text,
   TextInput,
   TouchableOpacity,
-  View,
+  ActivityIndicator,
+  Image,
+  StyleSheet,
+  Alert,
 } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
+import { RootState } from '../store';
+import * as emergencySlice from '../store/emergencySlice';
+import { EmergencyAlert } from '../types/emergency';
 import {
-  DEFAULT_PROFILE,
-  clearEmergencyProfile,
-  getSavedProfile,
-  saveEmergencyProfile,
-} from '../services/emergencyService';
-import {
-  capturePhotoEvidence,
+  deviceHelpers,
   getCurrentLocationLabel,
   subscribeMotionSensor,
-} from '../services/deviceHelpers';
-import {
-  EmergencyAlert,
-  SavedEmergencyProfile,
   SensorReading,
-} from '../types/emergency';
-import { ALERT_ACTIONS } from '../store/alertReducer';
-import { RootState } from '../store';
-import { StatusCard } from '../components/StatusCard';
-import { EmergencyButton } from '../components/EmergencyButton';
+} from '../services/deviceHelpers';
 import { LocationCard } from '../components/LocationCard';
-import { EvidenceCard } from '../components/EvidenceCard';
-import { EmergencyContact } from '../components/EmergencyContact';
 
-export default function EmergencyDashboardScreen() {
+interface UserProfile {
+  id?: string | number;
+  name: string;
+  email: string;
+  blood_type?: string;
+  emergency_contact?: string;
+}
+
+function formatAlertDate(createdAt?: string | number | Date | null): string {
+  if (!createdAt) {
+    return new Date().toLocaleString();
+  }
+  const parsed = new Date(createdAt);
+  return Number.isNaN(parsed.getTime())
+    ? new Date().toLocaleString()
+    : parsed.toLocaleString();
+}
+
+export default function MainScreen() {
   const dispatch = useDispatch();
-  const {
-    alerts,
-    loading,
-    error: storeError,
-    fromCache: offlineCache,
-  } = useSelector((state: RootState) => state.alertsState);
+  const alertsState: any = useSelector(
+    (state: RootState) => (state as any).alertsState ?? state
+  );
 
-  const [alertType, setAlertType] = useState<string>('Medical Emergency');
-  const [location, setLocation] = useState<string>('Cagayan de Oro City');
-  const [editingId, setEditingId] = useState<number | null>(null);
+  const alerts: EmergencyAlert[] = Array.isArray(alertsState?.alerts)
+    ? alertsState.alerts
+    : Array.isArray(alertsState?.items)
+    ? alertsState.items
+    : [];
+  const loading: boolean = Boolean(alertsState?.loading);
+  const submitting: boolean = Boolean(alertsState?.submitting);
+  const error: string | null = alertsState?.error ?? null;
 
+  // Auth & user profile state
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [isRegisterMode, setIsRegisterMode] = useState(false);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [bloodType, setBloodType] = useState('O+');
+  const [emergencyContact, setEmergencyContact] = useState('09171234567');
+
+  // CRUD, Camera, GPS & Sensor states
+  const [alertType, setAlertType] = useState('');
+  const [location, setLocation] = useState('Fetching GPS...');
+  const [loadingGPS, setLoadingGPS] = useState(false);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
-  const [sensor, setSensor] = useState<SensorReading>({
+  const [statusText, setStatusText] = useState('ACTIVE');
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
+  const [sensorReading, setSensorReading] = useState<SensorReading>({
     x: 0,
     y: 0,
-    z: 1,
+    z: 0,
+    magnitude: 1,
     motionAlert: false,
   });
 
-  const [profile, setProfile] = useState<SavedEmergencyProfile>(DEFAULT_PROFILE);
-  const [showProfileForm, setShowProfileForm] = useState<boolean>(false);
+  const dispatchSliceAction = (names: string[], payload?: unknown) => {
+    const sliceAny = emergencySlice as Record<string, any>;
+    for (const actionName of names) {
+      if (typeof sliceAny[actionName] === 'function') {
+        dispatch(sliceAny[actionName](payload));
+        return true;
+      }
+    }
+    return false;
+  };
 
-  useEffect(() => {
-    dispatch({ type: ALERT_ACTIONS.FETCH_REQUEST });
-    getSavedProfile().then(setProfile).catch(() => {});
-    const unsubscribe = subscribeMotionSensor(setSensor);
-    return unsubscribe;
-  }, [dispatch]);
-
-  const handleUseLocation = async (): Promise<void> => {
+  const handleFetchGps = async () => {
     try {
-      const { label } = await getCurrentLocationLabel();
+      setLoadingGPS(true);
+      setDeviceError(null);
+      const label = await getCurrentLocationLabel();
       setLocation(label);
     } catch (err: any) {
-      Alert.alert('Location Notice', err.message);
+      setDeviceError(err.message);
+      setLocation('8.46763, 124.64271 (Fallback)');
+    } finally {
+      setLoadingGPS(false);
     }
   };
 
-  const handleTakePhoto = async (): Promise<void> => {
+  useEffect(() => {
+    dispatchSliceAction([
+      'fetchAlertsRequest',
+      'getAlertsRequest',
+      'loadAlertsRequest',
+    ]);
+    handleFetchGps();
+  }, [currentUser]);
+
+  useEffect(() => {
+    const unsubscribe = subscribeMotionSensor((reading) => {
+      setSensorReading(reading);
+    });
+    return unsubscribe;
+  }, []);
+
+  const handleTakePhoto = async () => {
     try {
-      const uri = await capturePhotoEvidence();
-      if (uri) setPhotoUri(uri);
+      setDeviceError(null);
+      const uri = await deviceHelpers.capturePhotoEvidence();
+      if (uri) {
+        setPhotoUri(uri);
+      }
     } catch (err: any) {
-      Alert.alert('Camera Notice', err.message);
+      setDeviceError(err.message);
+      Alert.alert('Camera Permission', err.message);
     }
   };
 
-  const handleSaveAlert = (): void => {
+  const handleCallContact = () => {
+    const targetPhone = currentUser?.emergency_contact || emergencyContact;
+    if (!targetPhone) return;
+    deviceHelpers.callEmergencyContact(targetPhone);
+  };
+
+  const handleSmsLocation = () => {
+    const targetPhone = currentUser?.emergency_contact || emergencyContact;
+    if (!targetPhone) return;
+    deviceHelpers.smsEmergencyContact(
+      targetPhone,
+      currentUser?.name || 'Resident',
+      alertType || 'SOS Emergency',
+      location
+    );
+  };
+
+  const handleAuthSubmit = () => {
+    if (!email.trim() || !password.trim()) {
+      Alert.alert('Validation', 'Email and password are required.');
+      return;
+    }
+    if (isRegisterMode && !name.trim()) {
+      Alert.alert('Validation', 'Full name is required.');
+      return;
+    }
+
+    setAuthLoading(true);
+    setCurrentUser({
+      id: Date.now(),
+      name: isRegisterMode ? name.trim() : email.split('@')[0],
+      email: email.trim(),
+      blood_type: bloodType,
+      emergency_contact: emergencyContact,
+    });
+    setAuthLoading(false);
+  };
+
+  const handleLogout = () => {
+    dispatchSliceAction(['logoutUser', 'logoutRequest', 'clearAuth']);
+    setCurrentUser(null);
+  };
+
+  const handleSaveAlert = () => {
     if (!alertType.trim() || !location.trim()) {
-      Alert.alert('Required Fields', 'Enter both emergency type and location.');
+      Alert.alert('Validation', 'Please enter an alert type and GPS location.');
       return;
     }
 
     if (editingId !== null) {
-      dispatch({
-        type: ALERT_ACTIONS.UPDATE_REQUEST,
-        payload: {
+      dispatchSliceAction(
+        ['updateAlertRequest', 'editAlertRequest', 'updateEmergencyRequest'],
+        {
           id: editingId,
-          updates: {
-            alert_type: alertType.trim(),
-            location: location.trim(),
-          },
-        },
-      });
+          alert_type: alertType,
+          location,
+          status: statusText,
+          photo_uri: photoUri,
+        }
+      );
       setEditingId(null);
     } else {
-      dispatch({
-        type: ALERT_ACTIONS.CREATE_REQUEST,
-        payload: {
-          alert_type: alertType.trim(),
-          location: location.trim(),
+      dispatchSliceAction(
+        ['createAlertRequest', 'addAlertRequest', 'createEmergencyRequest'],
+        {
+          alert_type: alertType,
+          location,
           status: 'ACTIVE',
-        },
-      });
+          photo_uri: photoUri,
+          user_id: currentUser?.id,
+        }
+      );
     }
+
+    setAlertType('');
+    setPhotoUri(null);
+    setStatusText('ACTIVE');
   };
 
-  const handleToggleStatus = (item: EmergencyAlert): void => {
-    const nextStatus = item.status === 'ACTIVE' ? 'RESOLVED' : 'ACTIVE';
-    dispatch({
-      type: ALERT_ACTIONS.UPDATE_REQUEST,
-      payload: {
-        id: item.id,
-        updates: { status: nextStatus },
-      },
-    });
+  const startEditing = (item: EmergencyAlert) => {
+    setEditingId(Number(item.id));
+    setAlertType(item.alert_type);
+    setLocation(item.location);
+    setStatusText(item.status || 'ACTIVE');
+    setPhotoUri(item.photo_uri || null);
   };
 
-  const handleDeleteAlert = async (id: number): Promise<void> => {
-    const confirmed =
-      Platform.OS === 'web'
-        ? window.confirm('Delete this emergency alert?')
-        : await new Promise<boolean>((resolve) => {
-            Alert.alert('Delete Alert', 'Remove this emergency alert?', [
-              { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-              { text: 'Delete', style: 'destructive', onPress: () => resolve(true) },
-            ]);
-          });
-
-    if (!confirmed) return;
-
-    dispatch({
-      type: ALERT_ACTIONS.DELETE_REQUEST,
-      payload: id,
-    });
-    if (editingId === id) setEditingId(null);
+  const handleDelete = (id: number) => {
+    dispatchSliceAction(
+      ['deleteAlertRequest', 'removeAlertRequest', 'deleteEmergencyRequest'],
+      id
+    );
   };
 
-  const handleSaveProfile = async (): Promise<void> => {
-    await saveEmergencyProfile(profile);
-    setShowProfileForm(false);
-    Alert.alert('Saved', 'Emergency user & contact info saved locally.');
-  };
+  if (!currentUser) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <ScrollView contentContainerStyle={styles.authBox}>
+          <Text style={styles.appTitle}>Community Emergency Assistant</Text>
+          <Text style={styles.devCredit}>
+            Developer: Mary Angel M. Amolato (Group 6)
+          </Text>
+          <Text style={styles.subtitle}>
+            {isRegisterMode
+              ? 'Register Resident & Emergency Contact'
+              : 'Sign In to Dashboard'}
+          </Text>
 
-  const handleClearProfile = async (): Promise<void> => {
-    await clearEmergencyProfile();
-    setProfile(DEFAULT_PROFILE);
-    Alert.alert('Cleared', 'Saved emergency info removed.');
-  };
+          {error && <Text style={styles.errorBanner}>{error}</Text>}
 
-  const activeCount = alerts.filter((a: EmergencyAlert) => a.status === 'ACTIVE').length;
+          {isRegisterMode && (
+            <>
+              <TextInput
+                style={styles.input}
+                placeholder="Full Name"
+                value={name}
+                onChangeText={setName}
+              />
+              <TextInput
+                style={styles.input}
+                placeholder="Blood Type (e.g. O+)"
+                value={bloodType}
+                onChangeText={setBloodType}
+              />
+              <TextInput
+                style={styles.input}
+                placeholder="Emergency Contact Phone (e.g. 09171234567)"
+                value={emergencyContact}
+                onChangeText={setEmergencyContact}
+                keyboardType="phone-pad"
+              />
+            </>
+          )}
+
+          <TextInput
+            style={styles.input}
+            placeholder="Email Address"
+            value={email}
+            onChangeText={setEmail}
+            autoCapitalize="none"
+            keyboardType="email-address"
+          />
+          <TextInput
+            style={styles.input}
+            placeholder="Password"
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry
+          />
+
+          <TouchableOpacity
+            style={styles.primaryBtn}
+            onPress={handleAuthSubmit}
+            disabled={authLoading}
+          >
+            {authLoading ? (
+              <ActivityIndicator color="#FFF" />
+            ) : (
+              <Text style={styles.btnText}>
+                {isRegisterMode ? 'REGISTER ACCOUNT' : 'LOGIN'}
+              </Text>
+            )}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.linkBtn}
+            onPress={() => setIsRegisterMode(!isRegisterMode)}
+          >
+            <Text style={styles.linkText}>
+              {isRegisterMode
+                ? 'Already have an account? Login here'
+                : 'No account yet? Register here'}
+            </Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.contentContainer}>
-      <Text style={styles.header}>Community Emergency Response</Text>
+    <SafeAreaView style={styles.container}>
+      <ScrollView contentContainerStyle={styles.dashboardContent}>
+        <View style={styles.userCard}>
+          <View style={styles.userTopRow}>
+            <View>
+              <Text style={styles.userName}>{currentUser.name}</Text>
+              <Text style={styles.userMeta}>
+                Blood Type: {currentUser.blood_type || 'O+'} | ICE:{' '}
+                {currentUser.emergency_contact || '09171234567'}
+              </Text>
+            </View>
+            <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
+              <Text style={styles.logoutText}>Logout</Text>
+            </TouchableOpacity>
+          </View>
 
-      <View style={styles.dashboardRow}>
-        <StatusCard
-          title="Emergency Status"
-          value={activeCount > 0 ? `${activeCount} ACTIVE` : 'STANDBY'}
-          variant={activeCount > 0 ? 'danger' : 'safe'}
-        />
-        <StatusCard
-          title="Motion Sensor"
-          value={sensor.motionAlert ? 'HIGH MOTION' : 'STABLE'}
-          subtitle={`XYZ: ${sensor.x.toFixed(1)}, ${sensor.y.toFixed(1)}, ${sensor.z.toFixed(1)}`}
-          variant={sensor.motionAlert ? 'danger' : 'neutral'}
-        />
-      </View>
+          <View style={styles.contactActionRow}>
+            <TouchableOpacity style={styles.callBtn} onPress={handleCallContact}>
+              <Text style={styles.btnText}>Call Contact</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.smsBtn} onPress={handleSmsLocation}>
+              <Text style={styles.btnText}>SMS GPS Location</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
 
-      {offlineCache && (
-        <Text style={styles.offlineBanner}>
-          Offline Mode: Showing locally cached alerts
-        </Text>
-      )}
+        <View style={styles.sensorCard}>
+          <Text style={styles.sensorText}>
+            Motion Sensor: {sensorReading.magnitude} g |{' '}
+            {sensorReading.motionAlert ? 'HIGH MOTION ALERT' : 'Normal'}
+          </Text>
+        </View>
 
-      {!!storeError && <Text style={styles.errorBanner}>{storeError}</Text>}
+        {error && <Text style={styles.errorBanner}>{error}</Text>}
+        {deviceError && <Text style={styles.warnBanner}>{deviceError}</Text>}
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>
-          {editingId !== null ? 'Edit Emergency Alert' : 'Trigger Emergency Alert'}
-        </Text>
+        <View style={styles.formCard}>
+          <Text style={styles.sectionTitle}>
+            {editingId ? `Update Alert #${editingId}` : 'Report Emergency Incident'}
+          </Text>
 
-        <Text style={styles.fieldLabel}>Emergency Type</Text>
-        <TextInput
-          style={styles.input}
-          value={alertType}
-          onChangeText={setAlertType}
-          placeholder="Emergency Type (e.g., Medical, Fire, Flood)"
-        />
-
-        <LocationCard
-          location={location}
-          onChangeLocation={setLocation}
-          onFetchGps={handleUseLocation}
-        />
-
-        <EvidenceCard
-          photoUri={photoUri}
-          onCapturePhoto={handleTakePhoto}
-          onRemovePhoto={() => setPhotoUri(null)}
-        />
-
-        <View style={styles.rowGap}>
-          <EmergencyButton
-            label={editingId !== null ? 'Save Alert Changes' : 'Send Emergency Alert'}
-            variant="primary"
-            onPress={handleSaveAlert}
-            disabled={loading}
+          <TextInput
+            style={styles.input}
+            placeholder="Emergency Type (e.g. Medical, Fire, Flood)"
+            value={alertType}
+            onChangeText={setAlertType}
           />
-          {editingId !== null && (
-            <EmergencyButton
-              label="Cancel Edit"
-              variant="secondary"
-              onPress={() => {
-                setEditingId(null);
-                setAlertType('Medical Emergency');
-                setLocation('Cagayan de Oro City');
-              }}
+
+          <LocationCard
+            label="GPS Location"
+            value={location}
+            onChangeText={setLocation}
+            onFetchGPS={handleFetchGps}
+            loadingGPS={loadingGPS}
+            placeholder="Latitude, Longitude or Address"
+          />
+
+          <TouchableOpacity style={styles.cameraBtn} onPress={handleTakePhoto}>
+            <Text style={styles.btnText}>
+              {photoUri ? 'Retake Photo Evidence' : 'Capture Camera Evidence'}
+            </Text>
+          </TouchableOpacity>
+
+          {photoUri && (
+            <Image source={{ uri: photoUri }} style={styles.previewImage} />
+          )}
+
+          {editingId && (
+            <TextInput
+              style={styles.input}
+              placeholder="Status (ACTIVE / RESOLVED)"
+              value={statusText}
+              onChangeText={setStatusText}
             />
           )}
-        </View>
-      </View>
 
-      <View style={styles.section}>
-        <View style={styles.rowBetween}>
-          <Text style={styles.sectionTitle}>Saved User & Contact</Text>
-          <TouchableOpacity onPress={() => setShowProfileForm((v: boolean) => !v)}>
-            <Text style={styles.linkText}>{showProfileForm ? 'Close' : 'Edit Info'}</Text>
+          <TouchableOpacity
+            style={editingId ? styles.updateBtn : styles.dangerBtn}
+            onPress={handleSaveAlert}
+            disabled={submitting}
+          >
+            <Text style={styles.btnText}>
+              {submitting
+                ? 'SAVING TO SUPABASE...'
+                : editingId
+                ? 'UPDATE ALERT'
+                : 'SEND SOS & SAVE RECORD'}
+            </Text>
           </TouchableOpacity>
+
+          {editingId && (
+            <TouchableOpacity
+              style={styles.cancelBtn}
+              onPress={() => {
+                setEditingId(null);
+                setAlertType('');
+                setPhotoUri(null);
+              }}
+            >
+              <Text style={styles.cancelText}>Cancel Edit</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
-        {showProfileForm ? (
-          <>
-            <TextInput
-              style={styles.input}
-              value={profile.fullName}
-              onChangeText={(fullName: string) =>
-                setProfile((p: SavedEmergencyProfile) => ({ ...p, fullName }))
-              }
-              placeholder="Your Full Name"
-            />
-            <TextInput
-              style={styles.input}
-              value={profile.bloodType}
-              onChangeText={(bloodType: string) =>
-                setProfile((p: SavedEmergencyProfile) => ({ ...p, bloodType }))
-              }
-              placeholder="Blood Type (e.g., O+, A+)"
-            />
-            <TextInput
-              style={styles.input}
-              value={profile.medicalNotes}
-              onChangeText={(medicalNotes: string) =>
-                setProfile((p: SavedEmergencyProfile) => ({ ...p, medicalNotes }))
-              }
-              placeholder="Allergies / Medical Notes"
-            />
-            <TextInput
-              style={styles.input}
-              value={profile.contactName}
-              onChangeText={(contactName: string) =>
-                setProfile((p: SavedEmergencyProfile) => ({ ...p, contactName }))
-              }
-              placeholder="Emergency Contact Name"
-            />
-            <TextInput
-              style={styles.input}
-              value={profile.contactPhone}
-              onChangeText={(contactPhone: string) =>
-                setProfile((p: SavedEmergencyProfile) => ({ ...p, contactPhone }))
-              }
-              placeholder="Emergency Contact Phone"
-              keyboardType="phone-pad"
-            />
-            <View style={styles.rowGap}>
-              <EmergencyButton
-                label="Save Profile"
-                variant="primary"
-                onPress={handleSaveProfile}
-              />
-              <EmergencyButton
-                label="Clear"
-                variant="secondary"
-                onPress={handleClearProfile}
-              />
-            </View>
-          </>
+        <Text style={styles.sectionTitle}>
+          Saved Emergency Records ({alerts.length})
+        </Text>
+
+        {loading ? (
+          <ActivityIndicator size="large" color="#D32F2F" style={{ marginTop: 20 }} />
         ) : (
-          <EmergencyContact
-            userName={profile.fullName}
-            bloodType={profile.bloodType}
-            medicalNotes={profile.medicalNotes}
-            contactName={profile.contactName}
-            phone={profile.contactPhone}
-            relationship="Primary Contact"
-            onCall={() => Linking.openURL(`tel:${profile.contactPhone}`)}
-          />
-        )}
-      </View>
-
-      <View style={styles.section}>
-        <View style={styles.rowBetween}>
-          <Text style={styles.sectionTitle}>Emergency Alerts ({alerts.length})</Text>
-          <TouchableOpacity onPress={() => dispatch({ type: ALERT_ACTIONS.FETCH_REQUEST })}>
-            <Text style={styles.linkText}>Refresh</Text>
-          </TouchableOpacity>
-        </View>
-
-        <FlatList
-          data={alerts}
-          scrollEnabled={false}
-          keyExtractor={(item: EmergencyAlert) => String(item.id)}
-          ListEmptyComponent={
-            <Text style={styles.infoText}>No emergency alerts recorded yet.</Text>
-          }
-          renderItem={({ item }: { item: EmergencyAlert }) => (
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>{item.alert_type}</Text>
-              <Text style={styles.cardSub}>
-                {item.location} • {item.status}
+          alerts.map((item: EmergencyAlert) => (
+            <View key={String(item.id)} style={styles.alertCard}>
+              <View style={styles.alertHeader}>
+                <Text style={styles.alertTitle}>{item.alert_type}</Text>
+                <Text
+                  style={[
+                    styles.badge,
+                    item.status === 'RESOLVED'
+                      ? styles.badgeResolved
+                      : styles.badgeActive,
+                  ]}
+                >
+                  {item.status || 'ACTIVE'}
+                </Text>
+              </View>
+              <Text style={styles.alertLoc}>Location: {item.location}</Text>
+              <Text style={styles.alertDate}>
+                Reported: {formatAlertDate(item.created_at)}
               </Text>
-              <View style={styles.cardActions}>
+
+              {item.photo_uri && (
+                <Image source={{ uri: item.photo_uri }} style={styles.cardImage} />
+              )}
+
+              <View style={styles.actionRow}>
                 <TouchableOpacity
-                  style={styles.chipBtn}
-                  onPress={() => handleToggleStatus(item)}
+                  style={styles.editAction}
+                  onPress={() => startEditing(item)}
                 >
-                  <Text style={styles.chipText}>
-                    {item.status === 'ACTIVE' ? 'Mark Resolved' : 'Set Active'}
-                  </Text>
+                  <Text style={styles.actionText}>Edit / Resolve</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
-                  style={styles.chipBtn}
-                  onPress={() => {
-                    setEditingId(item.id);
-                    setAlertType(item.alert_type);
-                    setLocation(item.location);
-                  }}
+                  style={styles.deleteAction}
+                  onPress={() => handleDelete(Number(item.id))}
                 >
-                  <Text style={styles.chipText}>Edit</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.chipBtn, styles.dangerChip]}
-                  onPress={() => handleDeleteAlert(item.id)}
-                >
-                  <Text style={[styles.chipText, { color: '#fff' }]}>Delete</Text>
+                  <Text style={styles.actionText}>Delete</Text>
                 </TouchableOpacity>
               </View>
             </View>
-          )}
-        />
-      </View>
-    </ScrollView>
+          ))
+        )}
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f8fafc' },
-  contentContainer: {
-    padding: 16,
-    paddingBottom: 40,
-    width: '100%',
-    maxWidth: 760,
-    alignSelf: 'center',
+  container: { flex: 1, backgroundColor: '#F4F6F8' },
+  authBox: { padding: 24, justifyContent: 'center', flexGrow: 1 },
+  dashboardContent: { padding: 16, paddingTop: 40 },
+  appTitle: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#B71C1C',
+    textAlign: 'center',
   },
-  header: { fontSize: 22, fontWeight: '800', color: '#111827', marginBottom: 12 },
-  dashboardRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 14 },
-  offlineBanner: {
-    backgroundColor: '#fef3c7',
-    color: '#92400e',
-    padding: 8,
-    borderRadius: 8,
-    marginBottom: 12,
+  devCredit: {
+    fontSize: 13,
     fontWeight: '600',
+    color: '#00796B',
+    textAlign: 'center',
+    marginTop: 4,
+  },
+  subtitle: {
+    fontSize: 15,
+    color: '#555',
+    textAlign: 'center',
+    marginTop: 6,
+    marginBottom: 20,
   },
   errorBanner: {
-    backgroundColor: '#fee2e2',
-    color: '#991b1b',
-    padding: 8,
+    backgroundColor: '#FFEBEE',
+    color: '#C62828',
+    padding: 10,
     borderRadius: 8,
     marginBottom: 12,
-    fontWeight: '600',
+    textAlign: 'center',
   },
-  section: {
-    backgroundColor: '#fff',
-    padding: 14,
-    borderRadius: 10,
+  warnBanner: {
+    backgroundColor: '#FFF3E0',
+    color: '#E65100',
+    padding: 10,
+    borderRadius: 8,
+    marginBottom: 12,
+    textAlign: 'center',
+  },
+  sensorCard: {
+    backgroundColor: '#E0F2F1',
+    padding: 10,
+    borderRadius: 8,
+    marginBottom: 12,
+  },
+  sensorText: {
+    color: '#004D40',
+    fontWeight: '700',
+    fontSize: 13,
+    textAlign: 'center',
+  },
+  input: {
+    backgroundColor: '#FFF',
     borderWidth: 1,
-    borderColor: '#e5e7eb',
-    marginBottom: 14,
+    borderColor: '#DDD',
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 12,
+    fontSize: 15,
   },
-  sectionTitle: { fontSize: 16, fontWeight: '700', color: '#111827', marginBottom: 10 },
-  fieldLabel: { fontSize: 13, fontWeight: '700', color: '#374151', marginBottom: 6 },
-  rowBetween: {
+  primaryBtn: {
+    backgroundColor: '#1976D2',
+    padding: 14,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  dangerBtn: {
+    backgroundColor: '#D32F2F',
+    padding: 14,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  updateBtn: {
+    backgroundColor: '#EF6C00',
+    padding: 14,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  cameraBtn: {
+    backgroundColor: '#455A64',
+    padding: 12,
+    borderRadius: 8,
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  btnText: { color: '#FFF', fontWeight: 'bold', fontSize: 14 },
+  linkBtn: { marginTop: 16, alignItems: 'center' },
+  linkText: { color: '#1976D2', fontWeight: '600' },
+  userCard: {
+    backgroundColor: '#004D40',
+    padding: 16,
+    borderRadius: 10,
+    marginBottom: 12,
+  },
+  userTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
   },
-  rowGap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
-  linkText: { color: '#2563eb', fontWeight: '700', fontSize: 13 },
-  input: {
-    borderWidth: 1,
-    borderColor: '#d1d5db',
-    borderRadius: 8,
-    padding: 10,
-    marginBottom: 10,
-    backgroundColor: '#fff',
-    fontSize: 14,
-  },
-  infoText: { fontSize: 14, color: '#374151', marginBottom: 6 },
-  card: {
-    borderWidth: 1,
-    borderColor: '#e5e7eb',
-    borderRadius: 8,
-    padding: 12,
-    marginTop: 8,
-    backgroundColor: '#fafafa',
-  },
-  cardTitle: { fontSize: 15, fontWeight: '700', color: '#111827' },
-  cardSub: { fontSize: 13, color: '#4b5563', marginTop: 2 },
-  cardActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 },
-  chipBtn: {
-    paddingVertical: 6,
-    paddingHorizontal: 10,
+  userName: { color: '#FFF', fontSize: 18, fontWeight: 'bold' },
+  userMeta: { color: '#B2DFDB', fontSize: 13, marginTop: 2 },
+  logoutBtn: {
+    backgroundColor: '#00695C',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
     borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#d1d5db',
-    backgroundColor: '#fff',
   },
-  chipText: { fontSize: 12, fontWeight: '700', color: '#1f2937' },
-  dangerChip: { backgroundColor: '#b91c1c', borderColor: '#b91c1c' },
+  logoutText: { color: '#FFF', fontWeight: 'bold' },
+  contactActionRow: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  callBtn: {
+    flex: 1,
+    backgroundColor: '#2E7D32',
+    padding: 11,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  smsBtn: {
+    flex: 1,
+    backgroundColor: '#1565C0',
+    padding: 11,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  formCard: {
+    backgroundColor: '#FFF',
+    padding: 16,
+    borderRadius: 10,
+    marginBottom: 18,
+    elevation: 2,
+  },
+  sectionTitle: {
+    fontSize: 17,
+    fontWeight: 'bold',
+    marginBottom: 10,
+    color: '#212121',
+  },
+  previewImage: { width: '100%', height: 180, borderRadius: 8, marginBottom: 12 },
+  cardImage: { width: '100%', height: 160, borderRadius: 8, marginTop: 8 },
+  cancelBtn: { marginTop: 8, alignItems: 'center' },
+  cancelText: { color: '#616161', fontWeight: '600' },
+  alertCard: {
+    backgroundColor: '#FFF',
+    padding: 14,
+    borderRadius: 10,
+    marginBottom: 10,
+    borderLeftWidth: 5,
+    borderLeftColor: '#D32F2F',
+  },
+  alertHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  alertTitle: { fontSize: 16, fontWeight: 'bold', color: '#1A1A1A' },
+  badge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 4,
+    fontSize: 12,
+    fontWeight: 'bold',
+  },
+  badgeActive: { backgroundColor: '#FFCDD2', color: '#B71C1C' },
+  badgeResolved: { backgroundColor: '#C8E6C9', color: '#1B5E20' },
+  alertLoc: { fontSize: 14, color: '#424242', marginTop: 4 },
+  alertDate: { fontSize: 12, color: '#757575', marginTop: 2 },
+  actionRow: { flexDirection: 'row', marginTop: 10, gap: 10 },
+  editAction: {
+    backgroundColor: '#1976D2',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 6,
+  },
+  deleteAction: {
+    backgroundColor: '#757575',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 6,
+  },
+  actionText: { color: '#FFF', fontSize: 13, fontWeight: '600' },
 });
