@@ -1,25 +1,36 @@
 {
   "expo": {
     "name": "Community Emergency Response",
-    "slug": "emergency-app",
+    "slug": "community-emergency-response",
     "version": "1.0.0",
     "orientation": "portrait",
-    "userInterfaceStyle": "light",
     "android": {
-      "package": "com.group6.emergencyapp"
+      "package": "com.group6.emergencyresponse",
+      "versionCode": 1,
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "CAMERA"
+      ]
     },
     "plugins": [
-      "expo-router"
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Allow Community Emergency Response to access your location during emergencies."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Community Emergency Response to capture emergency photo evidence."
+        }
+      ]
     ],
     "extra": {
-      "router": {
-        "asyncRoutes": {
-          "web": true
-        }
-      },
-      "eas": {
-        "projectId": "155df609-51c6-4a92-abfb-821f0613f3eb"
-      }
+      "supabaseUrl": "",
+      "supabaseKey": ""
     }
   }
 }

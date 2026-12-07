@@ -1,116 +1,97 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
-import { AlertStatus, EmergencyAlert, SavedEmergencyProfile } from '../types/emergency';
+import { EmergencyAlertRecord } from './deviceHelpers';
 
-const ALERTS_CACHE_KEY = '@emergency_alerts_cache_v1';
-const PROFILE_STORAGE_KEY = '@emergency_saved_profile_v1';
-
-export const DEFAULT_PROFILE: SavedEmergencyProfile = {
-  fullName: '',
-  bloodType: 'O+',
-  medicalNotes: '',
-  contactName: '',
-  contactPhone: '',
-};
-
-export async function saveCachedAlerts(alerts: EmergencyAlert[]): Promise<void> {
-  await AsyncStorage.setItem(ALERTS_CACHE_KEY, JSON.stringify(alerts));
+export interface CreateAlertPayload {
+  userName: string;
+  status: 'SAFE' | 'STANDBY' | 'EMERGENCY';
+  latitude: number | null;
+  longitude: number | null;
+  locationLabel: string | null;
+  sensorMagnitude: number | null;
+  motionAlert: boolean;
+  evidenceUri: string | null;
 }
 
-export async function getCachedAlerts(): Promise<EmergencyAlert[]> {
-  const raw = await AsyncStorage.getItem(ALERTS_CACHE_KEY);
-  return raw ? JSON.parse(raw) : [];
+export interface UpdateAlertPayload {
+  id: string;
+  status?: 'SAFE' | 'STANDBY' | 'EMERGENCY';
+  locationLabel?: string | null;
+  evidenceUri?: string | null;
 }
 
-export async function getSavedProfile(): Promise<SavedEmergencyProfile> {
-  const raw = await AsyncStorage.getItem(PROFILE_STORAGE_KEY);
-  return raw ? { ...DEFAULT_PROFILE, ...JSON.parse(raw) } : DEFAULT_PROFILE;
+export interface EmergencyAlertRow {
+  id: string;
+  user_name: string;
+  status: 'SAFE' | 'STANDBY' | 'EMERGENCY';
+  latitude: number | null;
+  longitude: number | null;
+  location_label: string | null;
+  sensor_magnitude: number | null;
+  motion_alert: boolean;
+  evidence_uri: string | null;
+  created_at: string;
 }
 
-export async function saveEmergencyProfile(profile: SavedEmergencyProfile): Promise<void> {
-  await AsyncStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+function hasSupabaseConfig(): boolean {
+  const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
+  const key =
+    process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+  return Boolean(url && url.trim().length > 0 && key && key.trim().length > 0);
 }
 
-export async function clearEmergencyProfile(): Promise<void> {
-  await AsyncStorage.removeItem(PROFILE_STORAGE_KEY);
-}
+export async function pushAlertToSupabase(
+  alert: EmergencyAlertRecord
+): Promise<boolean> {
+  if (!hasSupabaseConfig()) {
+    return false;
+  }
 
-// READ
-export async function fetchEmergencyAlerts(): Promise<{
-  alerts: EmergencyAlert[];
-  fromCache: boolean;
-}> {
   try {
-    const { data, error } = await supabase
-      .from('emergency_alerts')
-      .select('id, created_at, alert_type, location, status')
-      .order('id', { ascending: false });
+    const { error } = await supabase.from('emergency_alerts').insert({
+      user_name: alert.userName,
+      status: alert.status,
+      latitude: alert.location?.latitude ?? null,
+      longitude: alert.location?.longitude ?? null,
+      location_label: alert.location?.label ?? null,
+      sensor_magnitude: alert.sensor?.magnitude ?? null,
+      motion_alert: alert.sensor?.motionAlert ?? false,
+      evidence_uri: alert.evidenceUri ?? null,
+      created_at: alert.createdAt || new Date().toISOString(),
+    });
 
-    if (error) throw new Error(error.message);
+    if (error) {
+      console.warn('Supabase insert failed (saved offline):', error.message);
+      return false;
+    }
 
-    const rows = data ?? [];
-    await saveCachedAlerts(rows);
-    return { alerts: rows, fromCache: false };
+    return true;
   } catch {
-    const cached = await getCachedAlerts();
-    return { alerts: cached, fromCache: true };
+    return false;
   }
 }
 
-// CREATE
-export async function createEmergencyAlert(payload: {
-  alert_type: string;
-  location: string;
-  status?: AlertStatus;
-}): Promise<EmergencyAlert> {
-  const { data, error } = await supabase
-    .from('emergency_alerts')
-    .insert([
-      {
-        alert_type: payload.alert_type.trim(),
-        location: payload.location.trim(),
-        status: payload.status ?? 'ACTIVE',
-      },
-    ])
-    .select('id, created_at, alert_type, location, status')
-    .single();
+export async function fetchRecentAlertsFromSupabase(
+  limit = 10
+): Promise<EmergencyAlertRow[]> {
+  if (!hasSupabaseConfig()) {
+    return [];
+  }
 
-  if (error) throw new Error(error.message);
+  try {
+    const { data, error } = await supabase
+      .from('emergency_alerts')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit);
 
-  const current = await getCachedAlerts();
-  await saveCachedAlerts([data, ...current]);
-  return data;
-}
+    if (error) {
+      console.warn('Supabase fetch failed:', error.message);
+      return [];
+    }
 
-// UPDATE
-export async function updateEmergencyAlert(
-  id: number,
-  updates: Partial<Pick<EmergencyAlert, 'alert_type' | 'location' | 'status'>>
-): Promise<EmergencyAlert> {
-  const { data, error } = await supabase
-    .from('emergency_alerts')
-    .update(updates)
-    .eq('id', id)
-    .select('id, created_at, alert_type, location, status')
-    .single();
-
-  if (error) throw new Error(error.message);
-
-  const current = await getCachedAlerts();
-  const next = current.map((item) => (item.id === id ? { ...item, ...data } : item));
-  await saveCachedAlerts(next);
-  return data;
-}
-
-// DELETE
-export async function deleteEmergencyAlert(id: number): Promise<void> {
-  const { error } = await supabase
-    .from('emergency_alerts')
-    .delete()
-    .eq('id', id);
-
-  if (error) throw new Error(error.message);
-
-  const current = await getCachedAlerts();
-  await saveCachedAlerts(current.filter((item) => item.id !== id));
+    return (data as EmergencyAlertRow[]) ?? [];
+  } catch {
+    return [];
+  }
 }

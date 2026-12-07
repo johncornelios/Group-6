@@ -1,22 +1,17 @@
+// src/store/index.ts
 import { configureStore } from '@reduxjs/toolkit';
 import createSagaMiddleware from 'redux-saga';
-import { emergencyReducer } from './emergencySlice';
-import { emergencySaga } from './emergencySaga';
+import { rootReducer } from './rootReducer';
+import { rootSaga } from './rootSaga';
 
 const sagaMiddleware = createSagaMiddleware();
 
 export const store = configureStore({
-  reducer: {
-    alertsState: emergencyReducer as unknown as (
-      state: any,
-      action: any
-    ) => any,
-  },
+  reducer: rootReducer,
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware({ thunk: false }).concat(sagaMiddleware),
 });
 
-sagaMiddleware.run(emergencySaga);
+sagaMiddleware.run(rootSaga);
 
-export type RootState = ReturnType<typeof store.getState>;
 export type AppDispatch = typeof store.dispatch;

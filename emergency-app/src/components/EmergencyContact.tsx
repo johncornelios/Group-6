@@ -1,55 +1,48 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { EmergencyButton } from './EmergencyButton';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 
-type EmergencyContactProps = {
-  userName: string;
-  bloodType: string;
-  medicalNotes: string;
-  contactName: string;
+interface EmergencyContactProps {
+  name: string;
   phone: string;
-  relationship?: string;
-  onCall: () => void;
-};
+  relationship: string;
+  onCallPress: (phone: string, name: string) => void;
+}
 
 export function EmergencyContact({
-  userName,
-  bloodType,
-  medicalNotes,
-  contactName,
+  name,
   phone,
-  relationship = 'Emergency Contact',
-  onCall,
+  relationship,
+  onCallPress,
 }: EmergencyContactProps) {
   return (
-    <View style={styles.card}>
-      <Text style={styles.row}>
-        <Text style={styles.bold}>User:</Text> {userName || 'Not set'} •{' '}
-        <Text style={styles.bold}>Blood:</Text> {bloodType || '—'}
-      </Text>
-      <Text style={styles.row}>
-        <Text style={styles.bold}>Medical Notes:</Text> {medicalNotes || 'None listed'}
-      </Text>
-      <Text style={styles.row}>
-        <Text style={styles.bold}>{relationship}:</Text>{' '}
-        {contactName || 'Not set'} ({phone || 'No number'})
-      </Text>
-      {!!phone && (
-        <View style={styles.callWrap}>
-          <EmergencyButton
-            label={`Call ${contactName || 'Emergency Contact'}`}
-            variant="success"
-            onPress={onCall}
-          />
-        </View>
-      )}
+    <View style={styles.rowCard}>
+      <View style={styles.info}>
+        <Text style={styles.name}>{name}</Text>
+        <Text style={styles.sub}>
+          {relationship} • {phone}
+        </Text>
+      </View>
+      <TouchableOpacity style={styles.callBtn} onPress={() => onCallPress(phone, name)}>
+        <Text style={styles.callText}>Call</Text>
+      </TouchableOpacity>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: { marginTop: 4 },
-  row: { fontSize: 14, color: '#374151', marginBottom: 6 },
-  bold: { fontWeight: '700', color: '#111827' },
-  callWrap: { flexDirection: 'row', marginTop: 8 },
+  rowCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 8,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    elevation: 1,
+  },
+  info: { flex: 1, paddingRight: 8 },
+  name: { fontSize: 14, fontWeight: '700', color: '#111827' },
+  sub: { fontSize: 12, color: '#4B5563', marginTop: 2 },
+  callBtn: { backgroundColor: '#059669', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 6 },
+  callText: { color: '#FFFFFF', fontWeight: '700', fontSize: 12 },
 });

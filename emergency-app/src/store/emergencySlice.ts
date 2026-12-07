@@ -1,96 +1,102 @@
-import { CreateAlertPayload, EmergencyAlert } from '../types/emergency';
+import { createSlice, PayloadAction, UnknownAction } from '@reduxjs/toolkit';
+import { EmergencyAlert } from '../types/emergency';
+import {
+  CreateAlertPayload,
+  UpdateAlertPayload,
+} from '../services/emergencyService';
 
-export interface EmergencyState {
+export interface AlertState {
   alerts: EmergencyAlert[];
   loading: boolean;
   submitting: boolean;
   error: string | null;
 }
 
-export const initialEmergencyState: EmergencyState = {
+const initialState: AlertState = {
   alerts: [],
   loading: false,
   submitting: false,
   error: null,
 };
 
-export const EMERGENCY_ACTIONS = {
-  FETCH_ALERTS_REQUEST: 'emergency/FETCH_ALERTS_REQUEST',
-  FETCH_ALERTS_SUCCESS: 'emergency/FETCH_ALERTS_SUCCESS',
-  FETCH_ALERTS_FAILURE: 'emergency/FETCH_ALERTS_FAILURE',
-  CREATE_ALERT_REQUEST: 'emergency/CREATE_ALERT_REQUEST',
-  CREATE_ALERT_SUCCESS: 'emergency/CREATE_ALERT_SUCCESS',
-  CREATE_ALERT_FAILURE: 'emergency/CREATE_ALERT_FAILURE',
-} as const;
+const emergencySlice = createSlice({
+  name: 'alerts',
+  initialState,
+  reducers: {
+    fetchAlertsRequest(state) {
+      state.loading = true;
+      state.error = null;
+    },
+    fetchAlertsSuccess(state, action: PayloadAction<EmergencyAlert[]>) {
+      state.loading = false;
+      state.alerts = action.payload;
+    },
+    fetchAlertsFailure(state, action: PayloadAction<string>) {
+      state.loading = false;
+      state.error = action.payload;
+    },
 
-export interface FetchAlertsRequestAction {
-  type: typeof EMERGENCY_ACTIONS.FETCH_ALERTS_REQUEST;
-}
+    createAlertRequest(state, _action: PayloadAction<CreateAlertPayload>) {
+      state.submitting = true;
+      state.error = null;
+    },
+    createAlertSuccess(state, action: PayloadAction<EmergencyAlert>) {
+      state.submitting = false;
+      state.alerts = [action.payload, ...state.alerts];
+    },
+    createAlertFailure(state, action: PayloadAction<string>) {
+      state.submitting = false;
+      state.error = action.payload;
+    },
 
-export interface FetchAlertsSuccessAction {
-  type: typeof EMERGENCY_ACTIONS.FETCH_ALERTS_SUCCESS;
-  payload: EmergencyAlert[];
-}
+    updateAlertRequest(state, _action: PayloadAction<UpdateAlertPayload>) {
+      state.submitting = true;
+      state.error = null;
+    },
+    updateAlertSuccess(state, action: PayloadAction<EmergencyAlert>) {
+      state.submitting = false;
+      state.alerts = state.alerts.map((item) =>
+        item.id === action.payload.id ? action.payload : item
+      );
+    },
+    updateAlertFailure(state, action: PayloadAction<string>) {
+      state.submitting = false;
+      state.error = action.payload;
+    },
 
-export interface FetchAlertsFailureAction {
-  type: typeof EMERGENCY_ACTIONS.FETCH_ALERTS_FAILURE;
-  error: string;
-}
-
-export interface CreateAlertRequestAction {
-  type: typeof EMERGENCY_ACTIONS.CREATE_ALERT_REQUEST;
-  payload: CreateAlertPayload;
-}
-
-export interface CreateAlertSuccessAction {
-  type: typeof EMERGENCY_ACTIONS.CREATE_ALERT_SUCCESS;
-  payload: EmergencyAlert;
-}
-
-export interface CreateAlertFailureAction {
-  type: typeof EMERGENCY_ACTIONS.CREATE_ALERT_FAILURE;
-  error: string;
-}
-
-export type EmergencyAction =
-  | FetchAlertsRequestAction
-  | FetchAlertsSuccessAction
-  | FetchAlertsFailureAction
-  | CreateAlertRequestAction
-  | CreateAlertSuccessAction
-  | CreateAlertFailureAction;
-
-export const fetchAlertsRequest = (): FetchAlertsRequestAction => ({
-  type: EMERGENCY_ACTIONS.FETCH_ALERTS_REQUEST,
+    deleteAlertRequest(state, _action: PayloadAction<number>) {
+      state.submitting = true;
+      state.error = null;
+    },
+    deleteAlertSuccess(state, action: PayloadAction<number>) {
+      state.submitting = false;
+      state.alerts = state.alerts.filter((item) => item.id !== action.payload);
+    },
+    deleteAlertFailure(state, action: PayloadAction<string>) {
+      state.submitting = false;
+      state.error = action.payload;
+    },
+  },
 });
 
-export const createAlertRequest = (payload: CreateAlertPayload): CreateAlertRequestAction => ({
-  type: EMERGENCY_ACTIONS.CREATE_ALERT_REQUEST,
-  payload,
-});
+export const {
+  fetchAlertsRequest,
+  fetchAlertsSuccess,
+  fetchAlertsFailure,
+  createAlertRequest,
+  createAlertSuccess,
+  createAlertFailure,
+  updateAlertRequest,
+  updateAlertSuccess,
+  updateAlertFailure,
+  deleteAlertRequest,
+  deleteAlertSuccess,
+  deleteAlertFailure,
+} = emergencySlice.actions;
 
-export function emergencyReducer(
-  state: EmergencyState = initialEmergencyState,
-  action: EmergencyAction
-): EmergencyState {
-  switch (action.type) {
-    case EMERGENCY_ACTIONS.FETCH_ALERTS_REQUEST:
-      return { ...state, loading: true, error: null };
-    case EMERGENCY_ACTIONS.FETCH_ALERTS_SUCCESS:
-      return { ...state, loading: false, alerts: action.payload };
-    case EMERGENCY_ACTIONS.FETCH_ALERTS_FAILURE:
-      return { ...state, loading: false, error: action.error };
-    case EMERGENCY_ACTIONS.CREATE_ALERT_REQUEST:
-      return { ...state, submitting: true, error: null };
-    case EMERGENCY_ACTIONS.CREATE_ALERT_SUCCESS:
-      return {
-        ...state,
-        submitting: false,
-        alerts: [action.payload, ...state.alerts],
-      };
-    case EMERGENCY_ACTIONS.CREATE_ALERT_FAILURE:
-      return { ...state, submitting: false, error: action.error };
-    default:
-      return state;
-  }
-}
+export const emergencyReducer = emergencySlice.reducer as unknown as (
+  state: AlertState | undefined,
+  action: UnknownAction
+) => AlertState;
+
+export default emergencySlice.reducer;

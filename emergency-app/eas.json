@@ -1,22 +1,10 @@
 {
-  "cli": {
-    "version": ">= 12.0.0"
-  },
   "build": {
-    "development": {
-      "developmentClient": true,
-      "distribution": "internal"
-    },
     "preview": {
       "distribution": "internal",
       "android": {
         "buildType": "apk"
-      },
-      "env": {
-        "EXPO_PUBLIC_SUPABASE_URL": "https://dvdqwngwkiqmhrmlvexh.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "ILAGAY_DITO_ANG_BUONG_SUPABASE_ANON_KEY_MO"
       }
-    },
-    "production": {}
+    }
   }
 }

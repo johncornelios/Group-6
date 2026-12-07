@@ -6,7 +6,7 @@ import { store } from '../store';
 export default function RootLayout() {
   return (
     <Provider store={store}>
-      <Stack screenOptions={{ headerShown: false }} />
+      <Stack screenOptions={{ headerTitle: 'Community Emergency Response' }} />
     </Provider>
   );
 }
