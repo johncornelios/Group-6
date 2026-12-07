@@ -1,16 +1,22 @@
-import { applyMiddleware, combineReducers, legacy_createStore as createStore } from 'redux';
+import { configureStore } from '@reduxjs/toolkit';
 import createSagaMiddleware from 'redux-saga';
-import { alertReducer } from './alertReducer';
-import { rootAlertSaga } from './alertSaga';
-
-const rootReducer = combineReducers({
-  alertsState: alertReducer,
-});
-
-export type RootState = ReturnType<typeof rootReducer>;
+import { emergencyReducer } from './emergencySlice';
+import { emergencySaga } from './emergencySaga';
 
 const sagaMiddleware = createSagaMiddleware();
 
-export const store = createStore(rootReducer, applyMiddleware(sagaMiddleware));
+export const store = configureStore({
+  reducer: {
+    alertsState: emergencyReducer as unknown as (
+      state: any,
+      action: any
+    ) => any,
+  },
+  middleware: (getDefaultMiddleware) =>
+    getDefaultMiddleware({ thunk: false }).concat(sagaMiddleware),
+});
 
-sagaMiddleware.run(rootAlertSaga);
+sagaMiddleware.run(emergencySaga);
+
+export type RootState = ReturnType<typeof store.getState>;
+export type AppDispatch = typeof store.dispatch;
