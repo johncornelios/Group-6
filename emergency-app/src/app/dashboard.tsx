@@ -10,7 +10,6 @@ import {
   ActivityIndicator,
   StyleSheet,
   Alert,
-  Linking,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useDispatch, useSelector } from 'react-redux';
@@ -28,6 +27,8 @@ import {
 import { EmergencyAlert } from '../types/emergency';
 import {
   getCurrentLocationLabel,
+  buildGoogleLocationUrl,
+  openGoogleLocation,
   capturePhotoEvidence,
   callEmergencyContact,
   smsEmergencyContact,
@@ -47,39 +48,6 @@ function formatAlertDate(createdAt?: string | number | Date | null): string {
     : d.toLocaleString();
 }
 
-function buildGoogleMapsUrl(locationText: string): string | null {
-  const clean = (locationText || '').trim();
-  if (!clean) return null;
-
-  const coordMatch = clean.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
-  if (coordMatch && coordMatch[1] && coordMatch[2]) {
-    return `https://www.google.com/maps/search/?api=1&query=${coordMatch[1]},${coordMatch[2]}`;
-  }
-
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-    clean
-  )}`;
-}
-
-async function openGoogleLocation(locationText: string): Promise<void> {
-  const url = buildGoogleMapsUrl(locationText);
-  if (!url) {
-    Alert.alert('Location Missing', 'No valid location or coordinates found.');
-    return;
-  }
-
-  try {
-    const canOpen = await Linking.canOpenURL(url);
-    if (canOpen) {
-      await Linking.openURL(url);
-    } else {
-      await Linking.openURL(url);
-    }
-  } catch {
-    Alert.alert('Google Maps Error', 'Unable to open Google Maps link.');
-  }
-}
-
 export default function EmergencyDashboardScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ userEmail?: string; userName?: string }>();
@@ -96,8 +64,8 @@ export default function EmergencyDashboardScreen() {
 
   const [userName, setUserName] = useState(params.userName || '');
   const [alertType, setAlertType] = useState('');
-  const [location, setLocation] = useState('Fetching GPS...');
-  const [loadingGPS, setLoadingGPS] = useState(false);
+  const [placeInput, setPlaceInput] = useState('');
+  const [loadingPlace, setLoadingPlace] = useState(false);
   const [permissionInfo, setPermissionInfo] = useState('Checking permission...');
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [statusText, setStatusText] = useState('EMERGENCY');
@@ -112,16 +80,18 @@ export default function EmergencyDashboardScreen() {
     sensorAvailable: true,
   });
 
-  const handleFetchGps = async () => {
-    setLoadingGPS(true);
+  const handleFetchPlace = async () => {
+    setLoadingPlace(true);
     const res = await getCurrentLocationLabel();
-    setLocation(res.label);
+    if (res.label) {
+      setPlaceInput(res.label);
+    }
     setPermissionInfo(
       res.fallbackUsed
-        ? `Fallback active (${res.permissionStatus})`
-        : `Granted (${res.permissionStatus})`
+        ? `Manual place entry ready (${res.permissionStatus})`
+        : `GPS place detected (${res.permissionStatus})`
     );
-    setLoadingGPS(false);
+    setLoadingPlace(false);
   };
 
   const handleCapturePhoto = async () => {
@@ -131,7 +101,7 @@ export default function EmergencyDashboardScreen() {
 
   useEffect(() => {
     dispatch(fetchAlertsRequest());
-    handleFetchGps();
+    void handleFetchPlace();
     getCurrentSupabaseUser().then((user) => {
       if (user.email) {
         setSessionEmail(user.email);
@@ -155,15 +125,20 @@ export default function EmergencyDashboardScreen() {
     userName.trim() || sessionEmail || 'Emergency Responder';
 
   const handleSave = () => {
-    if (!alertType.trim() || !location.trim()) {
-      Alert.alert('Validation', 'Please provide an emergency type and location.');
+    if (!alertType.trim() || !placeInput.trim()) {
+      Alert.alert(
+        'Validation',
+        'Please enter an emergency type and any place name.'
+      );
       return;
     }
 
+    const cleanPlace = placeInput.trim();
     const payload = {
       userName: activeReporter,
       alert_type: alertType.trim(),
-      location: location.trim(),
+      location: cleanPlace,
+      label: cleanPlace,
       evidenceUri: photoUri,
       sensor: {
         x: sensorReading.x,
@@ -194,11 +169,12 @@ export default function EmergencyDashboardScreen() {
     }
 
     setAlertType('');
+    setPlaceInput('');
     setPhotoUri(null);
     setStatusText('EMERGENCY');
   };
 
-  const currentMapsUrl = buildGoogleMapsUrl(location);
+  const activeMapsUrl = buildGoogleLocationUrl(placeInput);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -229,7 +205,7 @@ export default function EmergencyDashboardScreen() {
               phone,
               activeReporter,
               alertType || 'SOS Emergency',
-              location
+              placeInput || 'Any place'
             )
           }
         />
@@ -247,7 +223,7 @@ export default function EmergencyDashboardScreen() {
         />
 
         <StatusCard
-          title="Location Permission & Fallback Status"
+          title="Location Permission & Place Status"
           value={permissionInfo}
           variant="neutral"
         />
@@ -267,7 +243,7 @@ export default function EmergencyDashboardScreen() {
 
           <TextInput
             style={styles.input}
-            placeholder="Reporter Name (enter any name)"
+            placeholder="Reporter Name (any name allowed)"
             value={userName}
             onChangeText={setUserName}
           />
@@ -280,21 +256,22 @@ export default function EmergencyDashboardScreen() {
           />
 
           <LocationCard
-            label="GPS Location"
-            value={location}
-            onChangeText={setLocation}
-            onFetchGPS={handleFetchGps}
-            loadingGPS={loadingGPS}
+            label="Enter Any Place (Google Location)"
+            value={placeInput}
+            onChangeText={setPlaceInput}
+            onFetchGPS={() => void handleFetchPlace()}
+            loadingGPS={loadingPlace}
           />
 
-          {currentMapsUrl && (
+          {activeMapsUrl && (
             <View style={styles.currentMapBox}>
+              <Text style={styles.placePreview}>Place: {placeInput}</Text>
               <Text style={styles.mapLinkText} numberOfLines={1}>
-                Google Maps: {currentMapsUrl}
+                Google Location: {activeMapsUrl}
               </Text>
               <TouchableOpacity
                 style={styles.mapBtn}
-                onPress={() => void openGoogleLocation(location)}
+                onPress={() => void openGoogleLocation(placeInput)}
               >
                 <Text style={styles.btnText}>Go to Google Location</Text>
               </TouchableOpacity>
@@ -303,7 +280,7 @@ export default function EmergencyDashboardScreen() {
 
           <EmergencyButton
             title={photoUri ? 'Retake Camera Evidence' : 'Capture Camera Evidence'}
-            onPress={handleCapturePhoto}
+            onPress={() => void handleCapturePhoto()}
             variant="secondary"
           />
 
@@ -342,18 +319,18 @@ export default function EmergencyDashboardScreen() {
           <ActivityIndicator size="large" color="#DC2626" />
         ) : (
           alerts.map((item: EmergencyAlert) => {
-            const itemMapsUrl = buildGoogleMapsUrl(item.location);
+            const itemMapsUrl = buildGoogleLocationUrl(item.location);
             return (
               <View key={String(item.id)} style={styles.alertCard}>
                 <View style={styles.alertHeader}>
                   <Text style={styles.alertTitle}>{item.alert_type}</Text>
                   <Text style={styles.badge}>{item.status || 'EMERGENCY'}</Text>
                 </View>
-                <Text style={styles.meta}>Location: {item.location}</Text>
+                <Text style={styles.meta}>Place: {item.location}</Text>
                 {itemMapsUrl && (
                   <>
                     <Text style={styles.mapLinkText} numberOfLines={1}>
-                      Google Maps: {itemMapsUrl}
+                      Google Location: {itemMapsUrl}
                     </Text>
                     <TouchableOpacity
                       style={styles.mapBtn}
@@ -372,7 +349,7 @@ export default function EmergencyDashboardScreen() {
                     onPress={() => {
                       setEditingId(Number(item.id));
                       setAlertType(item.alert_type);
-                      setLocation(item.location);
+                      setPlaceInput(item.location);
                       setStatusText(item.status || 'EMERGENCY');
                     }}
                   >
@@ -447,6 +424,11 @@ const styles = StyleSheet.create({
     padding: 10,
     backgroundColor: '#EFF6FF',
     borderRadius: 8,
+  },
+  placePreview: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#111827',
   },
   mapLinkText: {
     fontSize: 11,

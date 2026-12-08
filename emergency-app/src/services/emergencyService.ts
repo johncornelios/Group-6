@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
+import { resolvePlaceNameFromCoords } from './deviceHelpers';
 
 export type AlertStatusType = 'SAFE' | 'STANDBY' | 'EMERGENCY' | 'ACTIVE';
 
@@ -124,6 +125,26 @@ function extractLocationLabel(
     return fallbackLabel.trim();
   }
   return 'Current Location';
+}
+
+async function normalizeToPlaceName(rawLocation: string): Promise<string> {
+  const trimmed = (rawLocation || '').trim();
+  if (!trimmed) return 'Current Location';
+
+  const gpsMatch = trimmed.match(
+    /GPS\s*\(\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*\)/i
+  );
+  if (gpsMatch && gpsMatch[1] && gpsMatch[2]) {
+    const lat = Number(gpsMatch[1]);
+    const lng = Number(gpsMatch[2]);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      const resolved = await resolvePlaceNameFromCoords(lat, lng);
+      if (resolved) return resolved;
+    }
+    return trimmed;
+  }
+
+  return trimmed;
 }
 
 function extractAlertType(rawLabel: string, explicitType?: string): string {
@@ -330,7 +351,9 @@ export async function createAlertService(
   const createdAt = new Date().toISOString();
   const userName = (payload.userName || 'Responder').trim();
   const alertType = (payload.alert_type || 'SOS Emergency').trim();
-  const rawLoc = extractLocationLabel(payload.location, payload.label);
+  const extractedLoc = extractLocationLabel(payload.location, payload.label);
+  const rawLoc = await normalizeToPlaceName(extractedLoc);
+
   const locObj =
     payload.location && typeof payload.location === 'object'
       ? payload.location
@@ -421,10 +444,11 @@ export async function updateAlertService(
     existing?.alert_type ??
     'SOS Emergency'
   ).trim();
-  const nextRawLoc = extractLocationLabel(
+  const extractedNextLoc = extractLocationLabel(
     payload.location ?? existing?.location,
     payload.label ?? existing?.label
   );
+  const nextRawLoc = await normalizeToPlaceName(extractedNextLoc);
   const nextStatus = (
     payload.status ??
     existing?.status ??
