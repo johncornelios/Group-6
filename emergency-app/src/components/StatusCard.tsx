@@ -1,44 +1,32 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { SensorReading } from '../utils/emergencyHelpers';
 
-interface StatusCardProps {
-  status: 'SAFE' | 'STANDBY' | 'EMERGENCY';
-  userName: string;
-  bloodType: string;
-  sensorReading: SensorReading;
-  sensorAvailable: boolean;
+export type StatusVariant = 'safe' | 'danger' | 'neutral' | 'warning';
+
+export interface StatusCardProps {
+  title: string;
+  value: string;
+  variant?: StatusVariant;
 }
 
 export function StatusCard({
-  status,
-  userName,
-  bloodType,
-  sensorReading,
-  sensorAvailable,
+  title,
+  value,
+  variant = 'neutral',
 }: StatusCardProps) {
-  const bannerColor =
-    status === 'EMERGENCY' ? '#C62828' : status === 'STANDBY' ? '#EF6C00' : '#2E7D32';
+  const accentColor =
+    variant === 'danger'
+      ? '#DC2626'
+      : variant === 'safe'
+      ? '#059669'
+      : variant === 'warning'
+      ? '#D97706'
+      : '#4B5563';
 
   return (
-    <View style={[styles.card, { borderLeftColor: bannerColor }]}>
-      <View style={styles.headerRow}>
-        <Text style={styles.title}>Emergency Status</Text>
-        <Text style={[styles.badge, { backgroundColor: bannerColor }]}>{status}</Text>
-      </View>
-
-      <Text style={styles.meta}>
-        Responder Profile: {userName} ({bloodType})
-      </Text>
-
-      {sensorAvailable ? (
-        <Text style={styles.meta}>
-          Accelerometer Magnitude: {sensorReading.magnitude.toFixed(2)}g{' '}
-          {sensorReading.motionAlert ? '⚠️ High Motion Detected' : '(Normal)'}
-        </Text>
-      ) : (
-        <Text style={styles.meta}>Accelerometer unavailable on device</Text>
-      )}
+    <View style={[styles.card, { borderLeftColor: accentColor }]}>
+      <Text style={styles.title}>{title}</Text>
+      <Text style={[styles.value, { color: accentColor }]}>{value}</Text>
     </View>
   );
 }
@@ -47,26 +35,18 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: 10,
-    padding: 14,
-    marginBottom: 12,
-    borderLeftWidth: 6,
-    elevation: 2,
+    padding: 12,
+    marginBottom: 10,
+    borderLeftWidth: 4,
   },
-  headerRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  title: { fontSize: 16, fontWeight: '700', color: '#111827' },
-  badge: {
-    color: '#FFFFFF',
-    fontWeight: '700',
+  title: {
     fontSize: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 6,
-    overflow: 'hidden',
+    fontWeight: '700',
+    color: '#374151',
   },
-  meta: { fontSize: 13, color: '#374151', marginTop: 4 },
+  value: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginTop: 4,
+  },
 });

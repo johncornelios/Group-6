@@ -1,18 +1,18 @@
-import { createSlice, PayloadAction, UnknownAction } from '@reduxjs/toolkit';
-import { EmergencyAlert } from '../types/emergency';
+import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import {
   CreateAlertPayload,
   UpdateAlertPayload,
 } from '../services/emergencyService';
+import { EmergencyAlert } from '../types/emergency';
 
-export interface AlertState {
+export interface EmergencyState {
   alerts: EmergencyAlert[];
   loading: boolean;
   submitting: boolean;
   error: string | null;
 }
 
-const initialState: AlertState = {
+const initialState: EmergencyState = {
   alerts: [],
   loading: false,
   submitting: false,
@@ -20,7 +20,7 @@ const initialState: AlertState = {
 };
 
 const emergencySlice = createSlice({
-  name: 'alerts',
+  name: 'alertsState',
   initialState,
   reducers: {
     fetchAlertsRequest(state) {
@@ -56,7 +56,7 @@ const emergencySlice = createSlice({
     updateAlertSuccess(state, action: PayloadAction<EmergencyAlert>) {
       state.submitting = false;
       state.alerts = state.alerts.map((item) =>
-        item.id === action.payload.id ? action.payload : item
+        String(item.id) === String(action.payload.id) ? action.payload : item
       );
     },
     updateAlertFailure(state, action: PayloadAction<string>) {
@@ -64,13 +64,15 @@ const emergencySlice = createSlice({
       state.error = action.payload;
     },
 
-    deleteAlertRequest(state, _action: PayloadAction<number>) {
+    deleteAlertRequest(state, _action: PayloadAction<number | string>) {
       state.submitting = true;
       state.error = null;
     },
-    deleteAlertSuccess(state, action: PayloadAction<number>) {
+    deleteAlertSuccess(state, action: PayloadAction<number | string>) {
       state.submitting = false;
-      state.alerts = state.alerts.filter((item) => item.id !== action.payload);
+      state.alerts = state.alerts.filter(
+        (item) => String(item.id) !== String(action.payload)
+      );
     },
     deleteAlertFailure(state, action: PayloadAction<string>) {
       state.submitting = false;
@@ -93,10 +95,5 @@ export const {
   deleteAlertSuccess,
   deleteAlertFailure,
 } = emergencySlice.actions;
-
-export const emergencyReducer = emergencySlice.reducer as unknown as (
-  state: AlertState | undefined,
-  action: UnknownAction
-) => AlertState;
 
 export default emergencySlice.reducer;

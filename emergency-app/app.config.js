@@ -1,10 +1,13 @@
-export default {
+export default ({ config }) => ({
+  ...config,
   expo: {
+    ...config.expo,
     name: 'Community Emergency Response',
     slug: 'community-emergency-response',
     version: '1.0.0',
     orientation: 'portrait',
     android: {
+      ...config.expo?.android,
       package: 'com.group6.emergencyresponse',
       versionCode: 1,
       permissions: [
@@ -31,8 +34,13 @@ export default {
       ],
     ],
     extra: {
+      ...config.expo?.extra,
+      eas: {
+        ...config.expo?.extra?.eas,
+        projectId: '25e03e8b-718e-4e95-9666-4e981c690f2d',
+      },
       supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL,
       supabaseKey: process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
     },
   },
-};
+});
