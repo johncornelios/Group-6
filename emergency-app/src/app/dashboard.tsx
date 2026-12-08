@@ -10,6 +10,7 @@ import {
   ActivityIndicator,
   StyleSheet,
   Alert,
+  Linking,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useDispatch, useSelector } from 'react-redux';
@@ -44,6 +45,39 @@ function formatAlertDate(createdAt?: string | number | Date | null): string {
   return Number.isNaN(d.getTime())
     ? new Date().toLocaleString()
     : d.toLocaleString();
+}
+
+function buildGoogleMapsUrl(locationText: string): string | null {
+  const clean = (locationText || '').trim();
+  if (!clean) return null;
+
+  const coordMatch = clean.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
+  if (coordMatch && coordMatch[1] && coordMatch[2]) {
+    return `https://www.google.com/maps/search/?api=1&query=${coordMatch[1]},${coordMatch[2]}`;
+  }
+
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+    clean
+  )}`;
+}
+
+async function openGoogleLocation(locationText: string): Promise<void> {
+  const url = buildGoogleMapsUrl(locationText);
+  if (!url) {
+    Alert.alert('Location Missing', 'No valid location or coordinates found.');
+    return;
+  }
+
+  try {
+    const canOpen = await Linking.canOpenURL(url);
+    if (canOpen) {
+      await Linking.openURL(url);
+    } else {
+      await Linking.openURL(url);
+    }
+  } catch {
+    Alert.alert('Google Maps Error', 'Unable to open Google Maps link.');
+  }
 }
 
 export default function EmergencyDashboardScreen() {
@@ -164,6 +198,8 @@ export default function EmergencyDashboardScreen() {
     setStatusText('EMERGENCY');
   };
 
+  const currentMapsUrl = buildGoogleMapsUrl(location);
+
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView contentContainerStyle={styles.content}>
@@ -251,6 +287,20 @@ export default function EmergencyDashboardScreen() {
             loadingGPS={loadingGPS}
           />
 
+          {currentMapsUrl && (
+            <View style={styles.currentMapBox}>
+              <Text style={styles.mapLinkText} numberOfLines={1}>
+                Google Maps: {currentMapsUrl}
+              </Text>
+              <TouchableOpacity
+                style={styles.mapBtn}
+                onPress={() => void openGoogleLocation(location)}
+              >
+                <Text style={styles.btnText}>Go to Google Location</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
           <EmergencyButton
             title={photoUri ? 'Retake Camera Evidence' : 'Capture Camera Evidence'}
             onPress={handleCapturePhoto}
@@ -291,37 +341,53 @@ export default function EmergencyDashboardScreen() {
         {loading ? (
           <ActivityIndicator size="large" color="#DC2626" />
         ) : (
-          alerts.map((item: EmergencyAlert) => (
-            <View key={String(item.id)} style={styles.alertCard}>
-              <View style={styles.alertHeader}>
-                <Text style={styles.alertTitle}>{item.alert_type}</Text>
-                <Text style={styles.badge}>{item.status || 'EMERGENCY'}</Text>
+          alerts.map((item: EmergencyAlert) => {
+            const itemMapsUrl = buildGoogleMapsUrl(item.location);
+            return (
+              <View key={String(item.id)} style={styles.alertCard}>
+                <View style={styles.alertHeader}>
+                  <Text style={styles.alertTitle}>{item.alert_type}</Text>
+                  <Text style={styles.badge}>{item.status || 'EMERGENCY'}</Text>
+                </View>
+                <Text style={styles.meta}>Location: {item.location}</Text>
+                {itemMapsUrl && (
+                  <>
+                    <Text style={styles.mapLinkText} numberOfLines={1}>
+                      Google Maps: {itemMapsUrl}
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.mapBtn}
+                      onPress={() => void openGoogleLocation(item.location)}
+                    >
+                      <Text style={styles.btnText}>Go to Google Location</Text>
+                    </TouchableOpacity>
+                  </>
+                )}
+                <Text style={styles.date}>
+                  Reported: {formatAlertDate(item.created_at)}
+                </Text>
+                <View style={styles.row}>
+                  <TouchableOpacity
+                    style={styles.editBtn}
+                    onPress={() => {
+                      setEditingId(Number(item.id));
+                      setAlertType(item.alert_type);
+                      setLocation(item.location);
+                      setStatusText(item.status || 'EMERGENCY');
+                    }}
+                  >
+                    <Text style={styles.btnText}>Edit / Resolve</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.delBtn}
+                    onPress={() => dispatch(deleteAlertRequest(Number(item.id)))}
+                  >
+                    <Text style={styles.btnText}>Delete</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
-              <Text style={styles.meta}>Location: {item.location}</Text>
-              <Text style={styles.date}>
-                Reported: {formatAlertDate(item.created_at)}
-              </Text>
-              <View style={styles.row}>
-                <TouchableOpacity
-                  style={styles.editBtn}
-                  onPress={() => {
-                    setEditingId(Number(item.id));
-                    setAlertType(item.alert_type);
-                    setLocation(item.location);
-                    setStatusText(item.status || 'EMERGENCY');
-                  }}
-                >
-                  <Text style={styles.btnText}>Edit / Resolve</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.delBtn}
-                  onPress={() => dispatch(deleteAlertRequest(Number(item.id)))}
-                >
-                  <Text style={styles.btnText}>Delete</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          ))
+            );
+          })
         )}
       </ScrollView>
     </SafeAreaView>
@@ -376,6 +442,25 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     fontSize: 14,
   },
+  currentMapBox: {
+    marginBottom: 12,
+    padding: 10,
+    backgroundColor: '#EFF6FF',
+    borderRadius: 8,
+  },
+  mapLinkText: {
+    fontSize: 11,
+    color: '#1D4ED8',
+    marginTop: 4,
+  },
+  mapBtn: {
+    marginTop: 6,
+    alignSelf: 'flex-start',
+    backgroundColor: '#0F766E',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 6,
+  },
   photo: { width: '100%', height: 170, borderRadius: 8, marginBottom: 12 },
   listHeaderRow: {
     flexDirection: 'row',
@@ -414,7 +499,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   meta: { fontSize: 13, color: '#374151', marginTop: 4 },
-  date: { fontSize: 12, color: '#6B7280', marginTop: 2 },
+  date: { fontSize: 12, color: '#6B7280', marginTop: 4 },
   row: { flexDirection: 'row', gap: 10, marginTop: 10 },
   editBtn: {
     backgroundColor: '#2563EB',
