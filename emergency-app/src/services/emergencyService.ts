@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 
-export type AlertStatusType = 'SAFE' | 'STANDBY' | 'EMERGENCY';
+export type AlertStatusType = 'SAFE' | 'STANDBY' | 'EMERGENCY' | 'ACTIVE';
 
 export interface SensorSnapshot {
   x: number;
@@ -21,32 +21,19 @@ export interface LocationSnapshot {
 export interface EmergencyAlertItem {
   id: string;
   userName: string;
-  alert_type?: string;
-  location?: string | LocationSnapshot;
-  latitude?: number | null;
-  longitude?: number | null;
-  label?: string;
-  sensor?: SensorSnapshot;
-  evidenceUri?: string | null;
-  status: AlertStatusType;
+  alert_type: string;
+  location: string;
+  latitude: number | null;
+  longitude: number | null;
+  label: string;
+  sensor: SensorSnapshot;
+  evidenceUri: string | null;
+  status: string;
   createdAt: string;
-  created_at?: string;
+  created_at: string;
 }
 
 export interface CreateAlertPayload {
-  userName: string;
-  alert_type?: string;
-  location?: string | LocationSnapshot;
-  latitude?: number | null;
-  longitude?: number | null;
-  label?: string;
-  sensor?: SensorSnapshot;
-  evidenceUri?: string | null;
-  status?: AlertStatusType;
-}
-
-export interface UpdateAlertPayload {
-  id: string;
   userName?: string;
   alert_type?: string;
   location?: string | LocationSnapshot;
@@ -55,75 +42,165 @@ export interface UpdateAlertPayload {
   label?: string;
   sensor?: SensorSnapshot;
   evidenceUri?: string | null;
-  status?: AlertStatusType;
+  status?: string;
+}
+
+export interface UpdateAlertPayload {
+  id: string | number;
+  userName?: string;
+  alert_type?: string;
+  location?: string | LocationSnapshot;
+  latitude?: number | null;
+  longitude?: number | null;
+  label?: string;
+  sensor?: SensorSnapshot;
+  evidenceUri?: string | null;
+  status?: string;
 }
 
 const LOCAL_ALERTS_KEY = '@group6_emergency_alerts_v1';
+const ID_MAP_KEY = '@group6_emergency_uuid_map_v1';
 const TABLE_NAME = 'emergency_alerts';
 
-function isValidStatus(value: unknown): value is AlertStatusType {
-  return value === 'SAFE' || value === 'STANDBY' || value === 'EMERGENCY';
+function uuidToNumericId(uuidStr: string): number {
+  const hex = uuidStr.replace(/[^a-fA-F0-9]/g, '').slice(0, 8);
+  const parsed = parseInt(hex || '0', 16);
+  return Number.isFinite(parsed) && parsed > 0
+    ? parsed
+    : Math.floor(Date.now() % 1000000000);
 }
 
-function normalizeLocationLabel(loc?: string | LocationSnapshot, fallbackLabel?: string): string {
-  if (typeof loc === 'string' && loc.trim().length > 0) return loc;
-  if (loc && typeof loc === 'object' && loc.label) return loc.label;
-  if (fallbackLabel && fallbackLabel.trim().length > 0) return fallbackLabel;
+async function readIdMap(): Promise<Record<number, string>> {
+  try {
+    const raw = await AsyncStorage.getItem(ID_MAP_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function saveIdMapping(uuidStr: string): Promise<number> {
+  const numId = uuidToNumericId(uuidStr);
+  try {
+    const currentMap = await readIdMap();
+    currentMap[numId] = uuidStr;
+    await AsyncStorage.setItem(ID_MAP_KEY, JSON.stringify(currentMap));
+  } catch {
+    // Ignore storage error
+  }
+  return numId;
+}
+
+async function resolveUuidFromId(id: string | number): Promise<string> {
+  const strId = String(id).trim();
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(strId)) {
+    return strId;
+  }
+  const numId = Number(strId);
+  if (Number.isFinite(numId)) {
+    const map = await readIdMap();
+    if (map[numId]) {
+      return map[numId];
+    }
+  }
+  return strId;
+}
+
+function extractLocationLabel(
+  loc?: string | LocationSnapshot,
+  fallbackLabel?: string
+): string {
+  if (typeof loc === 'string' && loc.trim().length > 0) return loc.trim();
+  if (loc && typeof loc === 'object' && loc.label?.trim()) {
+    return loc.label.trim();
+  }
+  if (fallbackLabel && fallbackLabel.trim().length > 0) {
+    return fallbackLabel.trim();
+  }
   return 'Balulang, Cagayan de Oro City';
 }
 
-function normalizeRecord(raw: Record<string, unknown>): EmergencyAlertItem {
-  const nowIso = new Date().toISOString();
-  const statusVal: AlertStatusType = isValidStatus(raw.status) ? raw.status : 'EMERGENCY';
-  const locObj =
-    raw.location && typeof raw.location === 'object'
-      ? (raw.location as LocationSnapshot)
-      : undefined;
+function extractAlertTypeFromLabel(label: string, explicitType?: string): string {
+  if (explicitType && explicitType.trim().length > 0) {
+    return explicitType.trim();
+  }
+  const match = label.match(/^\[([^\]]+)\]\s*(.*)$/);
+  if (match && match[1]) {
+    return match[1].trim();
+  }
+  return 'SOS Emergency';
+}
 
+function formatStoredLocationLabel(alertType: string, locationLabel: string): string {
+  const cleanType = (alertType || 'SOS Emergency').trim();
+  const cleanLoc = (locationLabel || 'Balulang, Cagayan de Oro City').trim();
+  if (cleanLoc.startsWith('[')) return cleanLoc;
+  return `[${cleanType}] ${cleanLoc}`;
+}
+
+function normalizeDbRow(raw: Record<string, unknown>): EmergencyAlertItem {
+  const uuidStr = String(raw.id ?? '');
+  if (uuidStr) {
+    void saveIdMapping(uuidStr);
+  }
+
+  const nowIso = new Date().toISOString();
   const createdAtStr =
-    typeof raw.createdAt === 'string'
-      ? raw.createdAt
-      : typeof raw.created_at === 'string'
+    typeof raw.created_at === 'string' && raw.created_at.length > 0
       ? raw.created_at
+      : typeof raw.createdAt === 'string' && raw.createdAt.length > 0
+      ? raw.createdAt
       : nowIso;
 
+  const rawLocLabel =
+    typeof raw.location_label === 'string' && raw.location_label.trim().length > 0
+      ? raw.location_label.trim()
+      : typeof raw.location === 'string' && raw.location.trim().length > 0
+      ? raw.location.trim()
+      : 'Balulang, Cagayan de Oro City';
+
+  const parsedAlertType = extractAlertTypeFromLabel(
+    rawLocLabel,
+    typeof raw.alert_type === 'string' ? raw.alert_type : undefined
+  );
+
+  const cleanLocation = rawLocLabel.replace(/^\[[^\]]+\]\s*/, '').trim() || rawLocLabel;
+  const mag =
+    typeof raw.sensor_magnitude === 'number' ? raw.sensor_magnitude : 1;
+  const motion = Boolean(raw.motion_alert);
+
   return {
-    id: String(raw.id ?? `local-${Date.now()}`),
+    id: uuidStr || String(Date.now()),
     userName:
-      typeof raw.userName === 'string' && raw.userName.trim().length > 0
-        ? raw.userName
+      typeof raw.user_name === 'string' && raw.user_name.trim().length > 0
+        ? raw.user_name.trim()
+        : typeof raw.userName === 'string' && raw.userName.trim().length > 0
+        ? raw.userName.trim()
         : 'Mary Angel M. Amolato',
-    alert_type:
-      typeof raw.alert_type === 'string' && raw.alert_type.trim().length > 0
-        ? raw.alert_type
-        : 'SOS Emergency',
-    location: normalizeLocationLabel(
-      raw.location as string | LocationSnapshot | undefined,
-      typeof raw.label === 'string' ? raw.label : undefined
-    ),
-    latitude:
-      typeof raw.latitude === 'number'
-        ? raw.latitude
-        : locObj && typeof locObj.latitude === 'number'
-        ? locObj.latitude
-        : null,
-    longitude:
-      typeof raw.longitude === 'number'
-        ? raw.longitude
-        : locObj && typeof locObj.longitude === 'number'
-        ? locObj.longitude
-        : null,
-    label: normalizeLocationLabel(
-      raw.location as string | LocationSnapshot | undefined,
-      typeof raw.label === 'string' ? raw.label : undefined
-    ),
-    sensor:
-      raw.sensor && typeof raw.sensor === 'object'
-        ? (raw.sensor as SensorSnapshot)
-        : undefined,
+    alert_type: parsedAlertType,
+    location: cleanLocation,
+    latitude: typeof raw.latitude === 'number' ? raw.latitude : null,
+    longitude: typeof raw.longitude === 'number' ? raw.longitude : null,
+    label: rawLocLabel,
+    sensor: {
+      x: 0,
+      y: 0,
+      z: mag,
+      magnitude: mag,
+      motionAlert: motion,
+    },
     evidenceUri:
-      typeof raw.evidenceUri === 'string' ? raw.evidenceUri : null,
-    status: statusVal,
+      typeof raw.evidence_uri === 'string' && raw.evidence_uri.length > 0
+        ? raw.evidence_uri
+        : typeof raw.evidenceUri === 'string' && raw.evidenceUri.length > 0
+        ? raw.evidenceUri
+        : null,
+    status:
+      typeof raw.status === 'string' && raw.status.trim().length > 0
+        ? raw.status.trim()
+        : 'SAFE',
     createdAt: createdAtStr,
     created_at: createdAtStr,
   };
@@ -131,11 +208,11 @@ function normalizeRecord(raw: Record<string, unknown>): EmergencyAlertItem {
 
 async function readLocalAlerts(): Promise<EmergencyAlertItem[]> {
   try {
-    const json = await AsyncStorage.getItem(LOCAL_ALERTS_KEY);
-    if (!json) return [];
-    const parsed = JSON.parse(json);
+    const raw = await AsyncStorage.getItem(LOCAL_ALERTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.map((item) => normalizeRecord(item as Record<string, unknown>));
+    return parsed.map((row) => normalizeDbRow(row as Record<string, unknown>));
   } catch {
     return [];
   }
@@ -145,13 +222,86 @@ async function writeLocalAlerts(items: EmergencyAlertItem[]): Promise<void> {
   try {
     await AsyncStorage.setItem(LOCAL_ALERTS_KEY, JSON.stringify(items));
   } catch {
-    // Ignore storage write failure
+    // Ignore storage error
   }
 }
 
-export async function fetchAlertsService(): Promise<EmergencyAlertItem[]> {
-  const localItems = await readLocalAlerts();
+export async function getCurrentSupabaseUser(): Promise<{
+  email: string | null;
+  id: string | null;
+}> {
+  try {
+    const { data, error } = await supabase.auth.getUser();
+    if (error || !data?.user) {
+      return { email: null, id: null };
+    }
+    return {
+      email: data.user.email ?? null,
+      id: data.user.id ?? null,
+    };
+  } catch {
+    return { email: null, id: null };
+  }
+}
 
+export async function loginWithSupabase(
+  email: string,
+  password: string
+): Promise<{ userEmail: string; error: string | null }> {
+  try {
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    if (error) {
+      return { userEmail: '', error: error.message };
+    }
+    return {
+      userEmail: data.user?.email ?? email.trim(),
+      error: null,
+    };
+  } catch (err) {
+    return {
+      userEmail: '',
+      error: err instanceof Error ? err.message : 'Login failed.',
+    };
+  }
+}
+
+export async function registerWithSupabase(
+  email: string,
+  password: string
+): Promise<{ userEmail: string; error: string | null }> {
+  try {
+    const { data, error } = await supabase.auth.signUp({
+      email: email.trim(),
+      password,
+    });
+    if (error) {
+      return { userEmail: '', error: error.message };
+    }
+    return {
+      userEmail: data.user?.email ?? email.trim(),
+      error: null,
+    };
+  } catch (err) {
+    return {
+      userEmail: '',
+      error: err instanceof Error ? err.message : 'Sign up failed.',
+    };
+  }
+}
+
+export async function logoutFromSupabase(): Promise<void> {
+  try {
+    await supabase.auth.signOut();
+  } catch {
+    // Ignore sign out error
+  }
+}
+
+// READ
+export async function fetchAlertsService(): Promise<EmergencyAlertItem[]> {
   try {
     const { data, error } = await supabase
       .from(TABLE_NAME)
@@ -159,34 +309,32 @@ export async function fetchAlertsService(): Promise<EmergencyAlertItem[]> {
       .order('created_at', { ascending: false });
 
     if (error) {
-      return localItems;
+      throw new Error(error.message);
     }
 
-    if (Array.isArray(data) && data.length > 0) {
-      const normalized = data.map((row) =>
-        normalizeRecord(row as Record<string, unknown>)
-      );
-      await writeLocalAlerts(normalized);
-      return normalized;
-    }
+    const normalized = Array.isArray(data)
+      ? data.map((row) => normalizeDbRow(row as Record<string, unknown>))
+      : [];
 
-    return localItems;
+    await writeLocalAlerts(normalized);
+    return normalized;
   } catch {
-    return localItems;
+    return await readLocalAlerts();
   }
 }
 
+// CREATE
 export async function createAlertService(
   payload: CreateAlertPayload
 ): Promise<EmergencyAlertItem> {
   const createdAt = new Date().toISOString();
-  const statusVal: AlertStatusType = payload.status ?? 'EMERGENCY';
+  const userName = (payload.userName || 'Mary Angel M. Amolato').trim();
+  const alertType = (payload.alert_type || 'SOS Emergency').trim();
+  const rawLoc = extractLocationLabel(payload.location, payload.label);
   const locObj =
     payload.location && typeof payload.location === 'object'
       ? payload.location
       : undefined;
-
-  const locationLabel = normalizeLocationLabel(payload.location, payload.label);
   const lat =
     typeof payload.latitude === 'number'
       ? payload.latitude
@@ -200,148 +348,116 @@ export async function createAlertService(
       ? locObj.longitude
       : null;
 
-  const fallbackRecord: EmergencyAlertItem = {
-    id: `alert-${Date.now()}`,
-    userName: payload.userName || 'Mary Angel M. Amolato',
-    alert_type: payload.alert_type || 'SOS Emergency',
-    location: locationLabel,
-    latitude: lat,
-    longitude: lng,
-    label: locationLabel,
-    sensor: payload.sensor,
-    evidenceUri: payload.evidenceUri ?? null,
-    status: statusVal,
-    createdAt,
-    created_at: createdAt,
-  };
+  const statusVal = (payload.status || 'EMERGENCY').trim();
+  const combinedLabel = formatStoredLocationLabel(alertType, rawLoc);
+  const sensorMag =
+    typeof payload.sensor?.magnitude === 'number' ? payload.sensor.magnitude : 1;
+  const motionAlert = Boolean(payload.sensor?.motionAlert);
+  const evidenceUri = payload.evidenceUri ?? null;
 
-  try {
-    const dbRow = {
-      user_name: fallbackRecord.userName,
-      alert_type: fallbackRecord.alert_type,
-      location: locationLabel,
-      latitude: lat,
-      longitude: lng,
-      label: locationLabel,
-      sensor: payload.sensor ?? null,
-      evidence_uri: payload.evidenceUri ?? null,
-      status: statusVal,
-      created_at: createdAt,
-    };
+  const { data, error } = await supabase
+    .from(TABLE_NAME)
+    .insert([
+      {
+        user_name: userName,
+        status: statusVal,
+        latitude: lat,
+        longitude: lng,
+        location_label: combinedLabel,
+        sensor_magnitude: sensorMag,
+        motion_alert: motionAlert,
+        evidence_uri: evidenceUri,
+        created_at: createdAt,
+      },
+    ])
+    .select()
+    .single();
 
-    const { data, error } = await supabase
-      .from(TABLE_NAME)
-      .insert([dbRow])
-      .select()
-      .single();
-
-    const saved =
-      !error && data
-        ? normalizeRecord({
-            ...(data as Record<string, unknown>),
-            userName:
-              (data as Record<string, unknown>).userName ??
-              (data as Record<string, unknown>).user_name ??
-              fallbackRecord.userName,
-            evidenceUri:
-              (data as Record<string, unknown>).evidenceUri ??
-              (data as Record<string, unknown>).evidence_uri ??
-              fallbackRecord.evidenceUri,
-          })
-        : fallbackRecord;
-
-    const current = await readLocalAlerts();
-    await writeLocalAlerts([saved, ...current]);
-    return saved;
-  } catch {
-    const current = await readLocalAlerts();
-    await writeLocalAlerts([fallbackRecord, ...current]);
-    return fallbackRecord;
+  if (error || !data) {
+    throw new Error(error?.message || 'Failed to insert alert in Supabase.');
   }
+
+  const savedItem = normalizeDbRow(data as Record<string, unknown>);
+  const current = await readLocalAlerts();
+  await writeLocalAlerts([savedItem, ...current]);
+  return savedItem;
 }
 
+// UPDATE
 export async function updateAlertService(
   payload: UpdateAlertPayload
 ): Promise<EmergencyAlertItem> {
+  const resolvedUuid = await resolveUuidFromId(payload.id);
   const current = await readLocalAlerts();
-  const existing = current.find((item) => item.id === payload.id);
+  const existing = current.find(
+    (item) =>
+      item.id === resolvedUuid ||
+      uuidToNumericId(item.id) === Number(payload.id)
+  );
 
-  const nextStatus: AlertStatusType =
-    payload.status ?? existing?.status ?? 'EMERGENCY';
-  const nextLabel = normalizeLocationLabel(
+  const nextUserName = (
+    payload.userName ??
+    existing?.userName ??
+    'Mary Angel M. Amolato'
+  ).trim();
+  const nextAlertType = (
+    payload.alert_type ??
+    existing?.alert_type ??
+    'SOS Emergency'
+  ).trim();
+  const nextRawLoc = extractLocationLabel(
     payload.location ?? existing?.location,
     payload.label ?? existing?.label
   );
+  const nextStatus = (
+    payload.status ??
+    existing?.status ??
+    'EMERGENCY'
+  ).trim();
+  const combinedLabel = formatStoredLocationLabel(nextAlertType, nextRawLoc);
 
-  const updatedFallback: EmergencyAlertItem = {
-    id: payload.id,
-    userName: payload.userName ?? existing?.userName ?? 'Mary Angel M. Amolato',
-    alert_type: payload.alert_type ?? existing?.alert_type ?? 'SOS Emergency',
-    location: nextLabel,
-    latitude:
-      typeof payload.latitude === 'number'
-        ? payload.latitude
-        : existing?.latitude ?? null,
-    longitude:
-      typeof payload.longitude === 'number'
-        ? payload.longitude
-        : existing?.longitude ?? null,
-    label: nextLabel,
-    sensor: payload.sensor ?? existing?.sensor,
-    evidenceUri:
-      payload.evidenceUri !== undefined
-        ? payload.evidenceUri
-        : existing?.evidenceUri ?? null,
-    status: nextStatus,
-    createdAt: existing?.createdAt ?? new Date().toISOString(),
-    created_at: existing?.created_at ?? new Date().toISOString(),
-  };
+  const { data, error } = await supabase
+    .from(TABLE_NAME)
+    .update({
+      user_name: nextUserName,
+      status: nextStatus,
+      location_label: combinedLabel,
+      ...(payload.evidenceUri !== undefined
+        ? { evidence_uri: payload.evidenceUri }
+        : {}),
+    })
+    .eq('id', resolvedUuid)
+    .select()
+    .single();
 
-  try {
-    const { data, error } = await supabase
-      .from(TABLE_NAME)
-      .update({
-        alert_type: updatedFallback.alert_type,
-        location: nextLabel,
-        label: nextLabel,
-        status: nextStatus,
-      })
-      .eq('id', payload.id)
-      .select()
-      .single();
-
-    const finalRecord =
-      !error && data
-        ? normalizeRecord({
-            ...updatedFallback,
-            ...(data as Record<string, unknown>),
-          })
-        : updatedFallback;
-
-    const nextList = current.map((item) =>
-      item.id === payload.id ? finalRecord : item
-    );
-    await writeLocalAlerts(nextList);
-    return finalRecord;
-  } catch {
-    const nextList = current.map((item) =>
-      item.id === payload.id ? updatedFallback : item
-    );
-    await writeLocalAlerts(nextList);
-    return updatedFallback;
+  if (error || !data) {
+    throw new Error(error?.message || 'Failed to update alert in Supabase.');
   }
+
+  const updatedItem = normalizeDbRow(data as Record<string, unknown>);
+  const nextList = current.map((item) =>
+    item.id === updatedItem.id ? updatedItem : item
+  );
+  await writeLocalAlerts(nextList);
+  return updatedItem;
 }
 
+// DELETE
 export async function deleteAlertService(id: string | number): Promise<string> {
-  const stringId = String(id);
-  try {
-    await supabase.from(TABLE_NAME).delete().eq('id', stringId);
-  } catch {
-    // Ignore remote error and remove locally
+  const resolvedUuid = await resolveUuidFromId(id);
+  const numericId = uuidToNumericId(resolvedUuid);
+
+  const { error } = await supabase
+    .from(TABLE_NAME)
+    .delete()
+    .eq('id', resolvedUuid);
+
+  if (error) {
+    throw new Error(error.message);
   }
 
   const current = await readLocalAlerts();
-  const filtered = current.filter((item) => String(item.id) !== stringId);
+  const filtered = current.filter((item) => item.id !== resolvedUuid);
   await writeLocalAlerts(filtered);
-  return stringId;
+  return String(numericId);
 }

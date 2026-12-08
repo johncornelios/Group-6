@@ -20,9 +20,12 @@ import {
   deleteAlertRequest,
 } from '../store/emergencySlice';
 import {
-  AlertStatusType,
-  EmergencyAlertItem,
+  getCurrentSupabaseUser,
+  loginWithSupabase,
+  registerWithSupabase,
+  logoutFromSupabase,
 } from '../services/emergencyService';
+import { EmergencyAlert } from '../types/emergency';
 import {
   getCurrentLocationLabel,
   capturePhotoEvidence,
@@ -44,27 +47,27 @@ function formatAlertDate(createdAt?: string | number | Date | null): string {
     : d.toLocaleString();
 }
 
-function normalizeStatus(raw?: string): AlertStatusType {
-  if (raw === 'SAFE' || raw === 'STANDBY' || raw === 'EMERGENCY') {
-    return raw;
-  }
-  return 'EMERGENCY';
-}
-
 export default function MainScreen() {
   const dispatch = useDispatch<AppDispatch>();
   const { alerts, loading, submitting, error } = useSelector(
     (state: RootState) => state.alertsState
   );
 
+  // Supabase Auth State
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [loggedInUser, setLoggedInUser] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+
+  // Form & CRUD State
   const [userName, setUserName] = useState('Mary Angel M. Amolato');
   const [alertType, setAlertType] = useState('');
   const [location, setLocation] = useState('Fetching GPS...');
   const [loadingGPS, setLoadingGPS] = useState(false);
   const [permissionInfo, setPermissionInfo] = useState('Checking permission...');
   const [photoUri, setPhotoUri] = useState<string | null>(null);
-  const [statusText, setStatusText] = useState<AlertStatusType>('EMERGENCY');
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [statusText, setStatusText] = useState('EMERGENCY');
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [sensorReading, setSensorReading] = useState<SensorReading>({
     x: 0,
     y: 0,
@@ -95,6 +98,9 @@ export default function MainScreen() {
   useEffect(() => {
     dispatch(fetchAlertsRequest());
     handleFetchGps();
+    getCurrentSupabaseUser().then((u) => {
+      if (u.email) setLoggedInUser(u.email);
+    });
   }, [dispatch]);
 
   useEffect(() => {
@@ -102,51 +108,84 @@ export default function MainScreen() {
     return unsubscribe;
   }, []);
 
+  const handleLogin = async () => {
+    if (!authEmail.trim() || !authPassword.trim()) {
+      Alert.alert('Login Required', 'Please enter email and password.');
+      return;
+    }
+    setAuthLoading(true);
+    const res = await loginWithSupabase(authEmail, authPassword);
+    setAuthLoading(false);
+    if (res.error) {
+      Alert.alert('Login Failed', res.error);
+      return;
+    }
+    setLoggedInUser(res.userEmail);
+    setAuthPassword('');
+    Alert.alert('Logged In', `Signed in as ${res.userEmail}`);
+  };
+
+  const handleRegister = async () => {
+    if (!authEmail.trim() || !authPassword.trim()) {
+      Alert.alert('Register Required', 'Please enter email and password (min 6 chars).');
+      return;
+    }
+    setAuthLoading(true);
+    const res = await registerWithSupabase(authEmail, authPassword);
+    setAuthLoading(false);
+    if (res.error) {
+      Alert.alert('Register Failed', res.error);
+      return;
+    }
+    setLoggedInUser(res.userEmail);
+    setAuthPassword('');
+    Alert.alert('Registered', `Account created for ${res.userEmail}`);
+  };
+
+  const handleLogout = async () => {
+    setAuthLoading(true);
+    await logoutFromSupabase();
+    setLoggedInUser(null);
+    setAuthLoading(false);
+  };
+
   const handleSave = () => {
     if (!alertType.trim() || !location.trim()) {
       Alert.alert('Validation', 'Please provide an emergency type and location.');
       return;
     }
 
-    const cleanUserName = userName.trim() || 'Mary Angel M. Amolato';
+    const cleanReporter =
+      userName.trim() || loggedInUser || 'Mary Angel M. Amolato';
+
+    const commonPayload = {
+      userName: cleanReporter,
+      alert_type: alertType.trim(),
+      location: location.trim(),
+      evidenceUri: photoUri,
+      sensor: {
+        x: sensorReading.x,
+        y: sensorReading.y,
+        z: sensorReading.z,
+        magnitude: sensorReading.magnitude,
+        gyroMagnitude: sensorReading.gyroMagnitude,
+        motionAlert: sensorReading.motionAlert,
+      },
+    };
 
     if (editingId !== null) {
       dispatch(
         updateAlertRequest({
+          ...commonPayload,
           id: editingId,
-          userName: cleanUserName,
-          alert_type: alertType.trim(),
-          location: location.trim(),
-          label: location.trim(),
-          evidenceUri: photoUri,
-          sensor: {
-            x: sensorReading.x,
-            y: sensorReading.y,
-            z: sensorReading.z,
-            magnitude: sensorReading.magnitude,
-            gyroMagnitude: sensorReading.gyroMagnitude,
-            motionAlert: sensorReading.motionAlert,
-          },
-          status: statusText,
+          status: statusText.trim() || 'EMERGENCY',
         })
       );
       setEditingId(null);
     } else {
       dispatch(
         createAlertRequest({
-          userName: cleanUserName,
-          alert_type: alertType.trim(),
-          location: location.trim(),
-          label: location.trim(),
-          evidenceUri: photoUri,
-          sensor: {
-            x: sensorReading.x,
-            y: sensorReading.y,
-            z: sensorReading.z,
-            magnitude: sensorReading.magnitude,
-            gyroMagnitude: sensorReading.gyroMagnitude,
-            motionAlert: sensorReading.motionAlert,
-          },
+          ...commonPayload,
           status: 'EMERGENCY',
         })
       );
@@ -162,6 +201,58 @@ export default function MainScreen() {
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.title}>Community Emergency Response Assistant</Text>
         <Text style={styles.subtitle}>Group 6 PIT • Mary Angel M. Amolato</Text>
+
+        {/* SUPABASE AUTH */}
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>Supabase Account Login</Text>
+          {loggedInUser ? (
+            <View>
+              <Text style={styles.meta}>Active Session: {loggedInUser}</Text>
+              <EmergencyButton
+                title="LOG OUT"
+                onPress={() => void handleLogout()}
+                variant="secondary"
+                loading={authLoading}
+              />
+            </View>
+          ) : (
+            <View>
+              <TextInput
+                style={styles.input}
+                placeholder="Email"
+                autoCapitalize="none"
+                keyboardType="email-address"
+                value={authEmail}
+                onChangeText={setAuthEmail}
+              />
+              <TextInput
+                style={styles.input}
+                placeholder="Password"
+                secureTextEntry
+                value={authPassword}
+                onChangeText={setAuthPassword}
+              />
+              <View style={styles.row}>
+                <TouchableOpacity
+                  style={styles.loginBtn}
+                  onPress={() => void handleLogin()}
+                  disabled={authLoading}
+                >
+                  <Text style={styles.btnText}>
+                    {authLoading ? 'Loading...' : 'Login'}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.signupBtn}
+                  onPress={() => void handleRegister()}
+                  disabled={authLoading}
+                >
+                  <Text style={styles.btnText}>Register</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+        </View>
 
         <EmergencyContact
           name={`${userName || 'Mary Angel M. Amolato'} (Blood Type: O+)`}
@@ -204,6 +295,7 @@ export default function MainScreen() {
           />
         )}
 
+        {/* CREATE / UPDATE FORM */}
         <View style={styles.card}>
           <Text style={styles.cardTitle}>
             {editingId ? `Update Alert #${editingId}` : 'Report Emergency Incident'}
@@ -244,7 +336,7 @@ export default function MainScreen() {
               style={styles.input}
               placeholder="Status (EMERGENCY / STANDBY / SAFE)"
               value={statusText}
-              onChangeText={(text) => setStatusText(normalizeStatus(text))}
+              onChangeText={setStatusText}
             />
           )}
 
@@ -256,55 +348,53 @@ export default function MainScreen() {
           />
         </View>
 
-        <Text style={styles.sectionTitle}>
-          Saved Emergency Records ({alerts.length})
-        </Text>
+        {/* READ / UPDATE / DELETE LIST */}
+        <View style={styles.listHeaderRow}>
+          <Text style={styles.sectionTitle}>
+            Saved Emergency Records ({alerts.length})
+          </Text>
+          <TouchableOpacity
+            style={styles.refreshBtn}
+            onPress={() => dispatch(fetchAlertsRequest())}
+          >
+            <Text style={styles.btnText}>Refresh DB</Text>
+          </TouchableOpacity>
+        </View>
 
         {loading ? (
           <ActivityIndicator size="large" color="#DC2626" />
         ) : (
-          (alerts as unknown as EmergencyAlertItem[]).map((item) => {
-            const displayLoc =
-              typeof item.location === 'string'
-                ? item.location
-                : item.location?.label || item.label || 'Unknown Location';
-
-            return (
-              <View key={String(item.id)} style={styles.alertCard}>
-                <View style={styles.alertHeader}>
-                  <Text style={styles.alertTitle}>
-                    {item.alert_type || 'SOS Emergency'}
-                  </Text>
-                  <Text style={styles.badge}>{item.status || 'EMERGENCY'}</Text>
-                </View>
-                <Text style={styles.meta}>Reporter: {item.userName}</Text>
-                <Text style={styles.meta}>Location: {displayLoc}</Text>
-                <Text style={styles.date}>
-                  Reported: {formatAlertDate(item.createdAt || item.created_at)}
-                </Text>
-                <View style={styles.row}>
-                  <TouchableOpacity
-                    style={styles.editBtn}
-                    onPress={() => {
-                      setEditingId(String(item.id));
-                      setUserName(item.userName || 'Mary Angel M. Amolato');
-                      setAlertType(item.alert_type || 'SOS Emergency');
-                      setLocation(displayLoc);
-                      setStatusText(normalizeStatus(item.status));
-                    }}
-                  >
-                    <Text style={styles.btnText}>Edit / Resolve</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.delBtn}
-                    onPress={() => dispatch(deleteAlertRequest(String(item.id)))}
-                  >
-                    <Text style={styles.btnText}>Delete</Text>
-                  </TouchableOpacity>
-                </View>
+          alerts.map((item: EmergencyAlert) => (
+            <View key={String(item.id)} style={styles.alertCard}>
+              <View style={styles.alertHeader}>
+                <Text style={styles.alertTitle}>{item.alert_type}</Text>
+                <Text style={styles.badge}>{item.status || 'EMERGENCY'}</Text>
               </View>
-            );
-          })
+              <Text style={styles.meta}>Location: {item.location}</Text>
+              <Text style={styles.date}>
+                Reported: {formatAlertDate(item.created_at)}
+              </Text>
+              <View style={styles.row}>
+                <TouchableOpacity
+                  style={styles.editBtn}
+                  onPress={() => {
+                    setEditingId(Number(item.id));
+                    setAlertType(item.alert_type);
+                    setLocation(item.location);
+                    setStatusText(item.status || 'EMERGENCY');
+                  }}
+                >
+                  <Text style={styles.btnText}>Edit / Resolve</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.delBtn}
+                  onPress={() => dispatch(deleteAlertRequest(Number(item.id)))}
+                >
+                  <Text style={styles.btnText}>Delete</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ))
         )}
       </ScrollView>
     </SafeAreaView>
@@ -332,7 +422,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     padding: 16,
     borderRadius: 10,
-    marginBottom: 18,
+    marginBottom: 16,
   },
   cardTitle: {
     fontSize: 17,
@@ -350,11 +440,18 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   photo: { width: '100%', height: 170, borderRadius: 8, marginBottom: 12 },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#111827',
+  listHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     marginBottom: 10,
+  },
+  sectionTitle: { fontSize: 16, fontWeight: '700', color: '#111827' },
+  refreshBtn: {
+    backgroundColor: '#0F766E',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 6,
   },
   alertCard: {
     backgroundColor: '#FFFFFF',
@@ -382,6 +479,20 @@ const styles = StyleSheet.create({
   meta: { fontSize: 13, color: '#374151', marginTop: 4 },
   date: { fontSize: 12, color: '#6B7280', marginTop: 2 },
   row: { flexDirection: 'row', gap: 10, marginTop: 10 },
+  loginBtn: {
+    flex: 1,
+    backgroundColor: '#1D4ED8',
+    paddingVertical: 10,
+    borderRadius: 6,
+    alignItems: 'center',
+  },
+  signupBtn: {
+    flex: 1,
+    backgroundColor: '#059669',
+    paddingVertical: 10,
+    borderRadius: 6,
+    alignItems: 'center',
+  },
   editBtn: {
     backgroundColor: '#2563EB',
     paddingVertical: 6,

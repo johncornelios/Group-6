@@ -38,13 +38,24 @@ function toNumericId(id: string | number): number {
 }
 
 function toEmergencyAlert(item: EmergencyAlertItem): EmergencyAlert {
-  const locString =
-    typeof item.location === 'string'
-      ? item.location
-      : item.location?.label || item.label || 'Balulang, Cagayan de Oro City';
+  const raw = item as unknown as Record<string, unknown>;
+  const locVal = raw.location;
+  const labelVal = raw.label;
+
+  let locString = 'Balulang, Cagayan de Oro City';
+  if (typeof locVal === 'string' && locVal.trim().length > 0) {
+    locString = locVal.trim();
+  } else if (locVal && typeof locVal === 'object' && 'label' in locVal) {
+    const nestedLabel = (locVal as { label?: unknown }).label;
+    if (typeof nestedLabel === 'string' && nestedLabel.trim().length > 0) {
+      locString = nestedLabel.trim();
+    }
+  } else if (typeof labelVal === 'string' && labelVal.trim().length > 0) {
+    locString = labelVal.trim();
+  }
 
   return {
-    ...(item as unknown as EmergencyAlert),
+    ...(raw as unknown as EmergencyAlert),
     id: toNumericId(item.id),
     alert_type: item.alert_type || 'SOS Emergency',
     location: locString,
