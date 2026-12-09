@@ -1,7 +1,7 @@
+import { Alert, Linking, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import * as ImagePicker from 'expo-image-picker';
 import { Accelerometer, Gyroscope } from 'expo-sensors';
-import { Linking, Alert, Platform } from 'react-native';
 
 export interface SensorReading {
   x: number;
@@ -9,52 +9,99 @@ export interface SensorReading {
   z: number;
   magnitude: number;
   motionAlert: boolean;
-  gyroMagnitude: number;
-  sensorAvailable: boolean;
+  gyroMagnitude?: number;
+  sensorAvailable?: boolean;
+}
+
+export interface LocationData {
+  latitude: number | null;
+  longitude: number | null;
+  label: string;
+  address?: string;
+  permissionStatus: string;
+  fallbackUsed: boolean;
+}
+
+export interface EmergencyAlertRecord {
+  id?: string | number;
+  userName?: string;
+  user_name?: string;
+  alert_type: string;
+  location: string;
+  status?: string;
+  created_at?: string;
+  evidenceUri?: string | null;
+  sensor?: SensorReading;
+}
+
+function isCoordsLikeText(text: string): boolean {
+  const cleaned = text.trim();
+  if (!cleaned) return true;
+  if (/^GPS\s*\(/i.test(cleaned)) return true;
+  if (/^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(cleaned)) return true;
+  return false;
 }
 
 export async function resolvePlaceNameFromCoords(
   latitude: number,
   longitude: number
-): Promise<string | null> {
+): Promise<string> {
+  if (Platform.OS === 'web') {
+    return `GPS (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`;
+  }
+
   try {
-    const places = await Location.reverseGeocodeAsync({ latitude, longitude });
+    const places = await Location.reverseGeocodeAsync({
+      latitude,
+      longitude,
+    });
     if (Array.isArray(places) && places.length > 0) {
       const p = places[0];
       const parts = [
-        p.name || p.street,
-        p.subregion || p.district,
-        p.city || p.region,
-        p.country,
-      ].filter((v): v is string => Boolean(v && v.trim().length > 0));
+        p.name,
+        p.street,
+        p.district,
+        p.city || p.subregion,
+        p.region,
+      ]
+        .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+        .filter((v, idx, arr) => arr.indexOf(v) === idx);
 
-      const uniqueParts = Array.from(new Set(parts));
-      if (uniqueParts.length > 0) {
-        return uniqueParts.join(', ');
+      if (parts.length > 0) {
+        return parts.join(', ');
       }
     }
   } catch {
-    // Fallback below if reverse geocoding fails
+    // Fallback below
   }
-  return null;
+
+  return `GPS (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`;
 }
 
-export async function getCurrentLocationLabel(): Promise<{
-  label: string;
-  permissionStatus: string;
-  fallbackUsed: boolean;
-  latitude: number | null;
-  longitude: number | null;
-}> {
+export async function getCurrentLocationData(): Promise<LocationData> {
+  if (Platform.OS === 'web') {
+    return {
+      latitude: null,
+      longitude: null,
+      label: '',
+      address: '',
+      permissionStatus: 'web-manual',
+      fallbackUsed: true,
+    };
+  }
+
   try {
-    const { status } = await Location.requestForegroundPermissionsAsync();
+    const perm = await Location.requestForegroundPermissionsAsync();
+    const status = perm.status || 'undetermined';
+
     if (status !== 'granted') {
       return {
-        label: '',
-        permissionStatus: status,
-        fallbackUsed: true,
         latitude: null,
         longitude: null,
+        label: '',
+        address: '',
+        permissionStatus: status,
+        fallbackUsed: true,
       };
     }
 
@@ -62,170 +109,224 @@ export async function getCurrentLocationLabel(): Promise<{
       accuracy: Location.Accuracy.Balanced,
     });
 
-    const { latitude, longitude } = pos.coords;
-    const placeName = await resolvePlaceNameFromCoords(latitude, longitude);
+    const lat = pos?.coords?.latitude ?? null;
+    const lng = pos?.coords?.longitude ?? null;
 
-    if (placeName) {
+    if (typeof lat === 'number' && typeof lng === 'number') {
+      const placeName = await resolvePlaceNameFromCoords(lat, lng);
       return {
+        latitude: lat,
+        longitude: lng,
         label: placeName,
+        address: placeName,
         permissionStatus: status,
         fallbackUsed: false,
-        latitude,
-        longitude,
       };
     }
 
     return {
+      latitude: null,
+      longitude: null,
       label: '',
+      address: '',
       permissionStatus: status,
       fallbackUsed: true,
-      latitude,
-      longitude,
     };
   } catch {
     return {
-      label: '',
-      permissionStatus: 'error',
-      fallbackUsed: true,
       latitude: null,
       longitude: null,
+      label: '',
+      address: '',
+      permissionStatus: 'unavailable',
+      fallbackUsed: true,
     };
   }
 }
 
-export function buildGoogleLocationUrl(enteredPlace: string): string | null {
-  const clean = (enteredPlace || '').trim();
-  if (!clean) return null;
-
-  const coordMatch = clean.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
-  if (coordMatch && coordMatch[1] && coordMatch[2]) {
-    return `https://www.google.com/maps/search/?api=1&query=${coordMatch[1]},${coordMatch[2]}`;
-  }
-
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-    clean
-  )}`;
+export async function getCurrentLocationLabel(): Promise<LocationData> {
+  return getCurrentLocationData();
 }
 
-export async function openGoogleLocation(enteredPlace: string): Promise<void> {
-  const url = buildGoogleLocationUrl(enteredPlace);
+export function buildGoogleLocationUrl(placeOrCoords?: string | null): string {
+  const raw = (placeOrCoords || '').trim();
+  if (!raw) return '';
+
+  const gpsMatch = raw.match(
+    /GPS\s*\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)/i
+  );
+  if (gpsMatch && gpsMatch[1] && gpsMatch[2]) {
+    const lat = Number(gpsMatch[1]);
+    const lng = Number(gpsMatch[2]);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+        `${lat},${lng}`
+      )}`;
+    }
+  }
+
+  const pairMatch = raw.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  if (pairMatch && pairMatch[1] && pairMatch[2]) {
+    const lat = Number(pairMatch[1]);
+    const lng = Number(pairMatch[2]);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+        `${lat},${lng}`
+      )}`;
+    }
+  }
+
+  if (!isCoordsLikeText(raw)) {
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+      raw
+    )}`;
+  }
+
+  return '';
+}
+
+export async function openGoogleLocation(
+  placeOrCoords?: string | null
+): Promise<boolean> {
+  const url = buildGoogleLocationUrl(placeOrCoords);
   if (!url) {
-    Alert.alert('Enter Any Place', 'Type any place name to open in Google Maps.');
-    return;
+    Alert.alert(
+      'Location Required',
+      'Enter or detect a valid place or GPS location first.'
+    );
+    return false;
   }
 
   try {
     await Linking.openURL(url);
+    return true;
   } catch {
-    Alert.alert('Google Location Error', 'Unable to open Google Maps.');
+    Alert.alert('Unable to Open Maps', 'Could not open Google Location.');
+    return false;
   }
 }
 
 export async function capturePhotoEvidence(): Promise<string | null> {
+  if (Platform.OS === 'web') {
+    Alert.alert(
+      'Camera Info',
+      'Camera capture works on a mobile device or Expo Go.'
+    );
+    return null;
+  }
+
   try {
-    const permission = await ImagePicker.requestCameraPermissionsAsync();
-    if (!permission.granted) {
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (perm.status !== 'granted') {
       Alert.alert(
-        'Camera Permission Denied',
-        'Enable camera access in device settings to capture photo evidence.'
+        'Camera Permission Needed',
+        'Please allow camera access to capture emergency evidence.'
       );
       return null;
     }
 
     const result = await ImagePicker.launchCameraAsync({
-      allowsEditing: false,
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
       quality: 0.7,
+      allowsEditing: false,
     });
 
     if (result.canceled || !result.assets || result.assets.length === 0) {
       return null;
     }
 
-    return result.assets[0].uri;
+    return result.assets[0]?.uri ?? null;
   } catch {
-    Alert.alert('Camera Unavailable', 'Unable to open camera on this device.');
+    Alert.alert('Camera Error', 'Unable to open camera on this device.');
     return null;
   }
 }
 
+export function subscribeMotionSensor(
+  onUpdate: (reading: SensorReading) => void
+): () => void {
+  const fallbackReading: SensorReading = {
+    x: 0,
+    y: 0,
+    z: 1,
+    magnitude: 1,
+    motionAlert: false,
+    gyroMagnitude: 0,
+    sensorAvailable: false,
+  };
+
+  if (Platform.OS === 'web') {
+    onUpdate(fallbackReading);
+    return () => {};
+  }
+
+  let accelSub: { remove?: () => void } | null = null;
+  let gyroSub: { remove?: () => void } | null = null;
+  let latestGyroMag = 0;
+
+  try {
+    if (Accelerometer && typeof Accelerometer.addListener === 'function') {
+      Accelerometer.setUpdateInterval?.(400);
+      accelSub = Accelerometer.addListener(({ x = 0, y = 0, z = 1 }) => {
+        const mag = Number(Math.sqrt(x * x + y * y + z * z).toFixed(2));
+        onUpdate({
+          x: Number(x.toFixed(2)),
+          y: Number(y.toFixed(2)),
+          z: Number(z.toFixed(2)),
+          magnitude: mag,
+          motionAlert: mag > 1.8,
+          gyroMagnitude: latestGyroMag,
+          sensorAvailable: true,
+        });
+      });
+    } else {
+      onUpdate(fallbackReading);
+    }
+
+    if (Gyroscope && typeof Gyroscope.addListener === 'function') {
+      Gyroscope.setUpdateInterval?.(400);
+      gyroSub = Gyroscope.addListener(({ x = 0, y = 0, z = 0 }) => {
+        latestGyroMag = Number(Math.sqrt(x * x + y * y + z * z).toFixed(2));
+      });
+    }
+  } catch {
+    onUpdate(fallbackReading);
+  }
+
+  return () => {
+    try {
+      accelSub?.remove?.();
+      gyroSub?.remove?.();
+    } catch {
+      // Ignore cleanup error
+    }
+  };
+}
+
 export function callEmergencyContact(phone: string): void {
-  const cleanPhone = phone.replace(/[^\d+]/g, '');
-  const url = `tel:${cleanPhone}`;
-  void Linking.openURL(url).catch(() => {
-    Alert.alert('Call Unavailable', `Cannot place call to ${phone}.`);
-  });
+  const clean = phone.trim();
+  if (!clean) {
+    Alert.alert('Missing Number', 'Please enter a valid contact number.');
+    return;
+  }
+  void Linking.openURL(`tel:${clean}`);
 }
 
 export function smsEmergencyContact(
   phone: string,
-  reporterName: string,
+  userName: string,
   alertType: string,
-  placeLocation: string
+  locationLabel: string
 ): void {
-  const cleanPhone = phone.replace(/[^\d+]/g, '');
-  const body = `SOS Alert from ${reporterName} | Type: ${alertType} | Place: ${placeLocation}`;
-  const separator = Platform.OS === 'ios' ? '&' : '?';
-  const url = `sms:${cleanPhone}${separator}body=${encodeURIComponent(body)}`;
-  void Linking.openURL(url).catch(() => {
-    Alert.alert('SMS Unavailable', 'Cannot open SMS app on this device.');
-  });
-}
-
-export function subscribeMotionSensor(
-  onReading: (reading: SensorReading) => void
-): () => void {
-  let latestAccel = { x: 0, y: 0, z: 1, magnitude: 1, motionAlert: false };
-  let latestGyroMag = 0;
-  let hasAnyReading = false;
-
-  Accelerometer.setUpdateInterval(400);
-  Gyroscope.setUpdateInterval(400);
-
-  const accelSub = Accelerometer.addListener(({ x, y, z }) => {
-    hasAnyReading = true;
-    const magnitude = Number(Math.sqrt(x * x + y * y + z * z).toFixed(2));
-    const motionAlert = magnitude > 1.8;
-    latestAccel = {
-      x: Number(x.toFixed(2)),
-      y: Number(y.toFixed(2)),
-      z: Number(z.toFixed(2)),
-      magnitude,
-      motionAlert,
-    };
-    onReading({
-      ...latestAccel,
-      gyroMagnitude: latestGyroMag,
-      sensorAvailable: true,
-    });
-  });
-
-  const gyroSub = Gyroscope.addListener(({ x, y, z }) => {
-    hasAnyReading = true;
-    latestGyroMag = Number(Math.sqrt(x * x + y * y + z * z).toFixed(2));
-    onReading({
-      ...latestAccel,
-      gyroMagnitude: latestGyroMag,
-      sensorAvailable: true,
-    });
-  });
-
-  const fallbackTimer = setTimeout(() => {
-    if (!hasAnyReading) {
-      onReading({
-        x: 0,
-        y: 0,
-        z: 1,
-        magnitude: 1,
-        motionAlert: false,
-        gyroMagnitude: 0,
-        sensorAvailable: false,
-      });
-    }
-  }, 1500);
-
-  return () => {
-    clearTimeout(fallbackTimer);
-    accelSub.remove();
-    gyroSub.remove();
-  };
+  const clean = phone.trim();
+  if (!clean) {
+    Alert.alert('Missing Number', 'Please enter a valid contact number.');
+    return;
+  }
+  const msg = encodeURIComponent(
+    `EMERGENCY ALERT from ${userName || 'Responder'}: ${
+      alertType || 'SOS Emergency'
+    } at ${locationLabel || 'Current Location'}.`
+  );
+  void Linking.openURL(`sms:${clean}?body=${msg}`);
 }
