@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   SafeAreaView,
   ScrollView,
@@ -10,6 +10,7 @@ import {
   ActivityIndicator,
   StyleSheet,
   Alert,
+  Linking,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useDispatch, useSelector } from 'react-redux';
@@ -20,10 +21,6 @@ import {
   updateAlertRequest,
   deleteAlertRequest,
 } from '../store/emergencySlice';
-import {
-  getCurrentSupabaseUser,
-  logoutFromSupabase,
-} from '../services/emergencyService';
 import { EmergencyAlert } from '../types/emergency';
 import {
   getCurrentLocationLabel,
@@ -35,10 +32,18 @@ import {
   subscribeMotionSensor,
   SensorReading,
 } from '../services/deviceHelpers';
-import { EmergencyContact } from '../components/EmergencyContact';
-import { StatusCard } from '../components/StatusCard';
-import { LocationCard } from '../components/LocationCard';
-import { EmergencyButton } from '../components/EmergencyButton';
+
+interface TrustedContactItem {
+  id: string;
+  name: string;
+  phone: string;
+  relationship: string;
+}
+
+type AlertRowWithReporter = EmergencyAlert & {
+  userName?: string;
+  user_name?: string;
+};
 
 function formatAlertDate(createdAt?: string | number | Date | null): string {
   if (!createdAt) return new Date().toLocaleString();
@@ -50,26 +55,30 @@ function formatAlertDate(createdAt?: string | number | Date | null): string {
 
 export default function EmergencyDashboardScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ userEmail?: string; userName?: string }>();
+  const params = useLocalSearchParams<{ userName?: string }>();
   const dispatch = useDispatch<AppDispatch>();
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const { alerts, loading, submitting, error } = useSelector(
     (state: RootState) => state.alertsState
   );
 
-  const [sessionEmail, setSessionEmail] = useState<string>(
-    params.userEmail || 'Active Session'
-  );
-  const [loggingOut, setLoggingOut] = useState(false);
+  const displayName = (params.userName || '').trim() || 'Josh Lee';
 
-  const [userName, setUserName] = useState(params.userName || '');
-  const [alertType, setAlertType] = useState('');
+  const [alertType, setAlertType] = useState('SOS Emergency');
   const [placeInput, setPlaceInput] = useState('');
   const [loadingPlace, setLoadingPlace] = useState(false);
   const [permissionInfo, setPermissionInfo] = useState('Checking permission...');
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [statusText, setStatusText] = useState('EMERGENCY');
-  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editingId, setEditingId] = useState<string | number | null>(null);
+
+  const [showAddContact, setShowAddContact] = useState(false);
+  const [contactName, setContactName] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  const [contactRelation, setContactRelation] = useState('Family / Responder');
+  const [trustedContacts, setTrustedContacts] = useState<TrustedContactItem[]>([]);
+
   const [sensorReading, setSensorReading] = useState<SensorReading>({
     x: 0,
     y: 0,
@@ -88,8 +97,8 @@ export default function EmergencyDashboardScreen() {
     }
     setPermissionInfo(
       res.fallbackUsed
-        ? `Manual place entry ready (${res.permissionStatus})`
-        : `GPS place detected (${res.permissionStatus})`
+        ? `Manual place ready (${res.permissionStatus})`
+        : `GPS detected (${res.permissionStatus})`
     );
     setLoadingPlace(false);
   };
@@ -102,11 +111,6 @@ export default function EmergencyDashboardScreen() {
   useEffect(() => {
     dispatch(fetchAlertsRequest());
     void handleFetchPlace();
-    getCurrentSupabaseUser().then((user) => {
-      if (user.email) {
-        setSessionEmail(user.email);
-      }
-    });
   }, [dispatch]);
 
   useEffect(() => {
@@ -114,29 +118,31 @@ export default function EmergencyDashboardScreen() {
     return unsubscribe;
   }, []);
 
-  const handleLogout = async () => {
-    setLoggingOut(true);
-    await logoutFromSupabase();
-    setLoggingOut(false);
-    router.replace('/');
-  };
-
-  const activeReporter =
-    userName.trim() || sessionEmail || 'Emergency Responder';
-
-  const handleSave = () => {
-    if (!alertType.trim() || !placeInput.trim()) {
-      Alert.alert(
-        'Validation',
-        'Please enter an emergency type and any place name.'
-      );
+  const handleAddContact = () => {
+    if (!contactName.trim() || !contactPhone.trim()) {
+      Alert.alert('Contact Required', 'Enter contact name and phone number.');
       return;
     }
+    const newItem: TrustedContactItem = {
+      id: String(Date.now()),
+      name: contactName.trim(),
+      phone: contactPhone.trim(),
+      relationship: contactRelation.trim() || 'Trusted Contact',
+    };
+    setTrustedContacts((prev) => [newItem, ...prev]);
+    setContactName('');
+    setContactPhone('');
+    setContactRelation('Family / Responder');
+    setShowAddContact(false);
+  };
 
-    const cleanPlace = placeInput.trim();
+  const handleSendSos = () => {
+    const cleanType = alertType.trim() || 'SOS Emergency';
+    const cleanPlace = placeInput.trim() || 'Current Location';
+
     const payload = {
-      userName: activeReporter,
-      alert_type: alertType.trim(),
+      userName: displayName,
+      alert_type: cleanType,
       location: cleanPlace,
       label: cleanPlace,
       evidenceUri: photoUri,
@@ -168,8 +174,6 @@ export default function EmergencyDashboardScreen() {
       );
     }
 
-    setAlertType('');
-    setPlaceInput('');
     setPhotoUri(null);
     setStatusText('EMERGENCY');
   };
@@ -177,323 +181,635 @@ export default function EmergencyDashboardScreen() {
   const activeMapsUrl = buildGoogleLocationUrl(placeInput);
 
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <View style={styles.topHeaderCard}>
-          <View style={styles.headerTextWrap}>
-            <Text style={styles.title}>Emergency Response Dashboard</Text>
-            <Text style={styles.sessionText}>Account: {sessionEmail}</Text>
+    <SafeAreaView style={styles.safeArea}>
+      <ScrollView ref={scrollRef} contentContainerStyle={styles.container}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() => router.back()}
+          activeOpacity={0.8}
+        >
+          <Text style={styles.backBtnText}>← Back</Text>
+        </TouchableOpacity>
+
+        <View style={styles.headerRow}>
+          <View style={styles.headerTextCol}>
+            <Text style={styles.topLabel}>COMMUNITY RESPONSE</Text>
+            <Text style={styles.welcomeTitle}>Welcome, {displayName}!</Text>
+            <Text style={styles.dashboardSub}>Emergency Dashboard</Text>
+            <Text style={styles.smallMuted}>Your safety information in one place.</Text>
           </View>
-          <TouchableOpacity
-            style={styles.logoutBtn}
-            onPress={() => void handleLogout()}
-            disabled={loggingOut}
-          >
-            <Text style={styles.btnText}>
-              {loggingOut ? 'Logging out...' : 'Logout'}
+          <View style={styles.sirenBadge}>
+            <Text style={styles.sirenIcon}>🚨</Text>
+          </View>
+        </View>
+
+        <View style={styles.redBanner}>
+          <View style={styles.bannerIconBox}>
+            <Text style={styles.bannerIcon}>🛡️</Text>
+          </View>
+          <View style={styles.bannerTextCol}>
+            <Text style={styles.bannerTitle}>Stay Safe & Prepared</Text>
+            <Text style={styles.bannerSub}>
+              Your emergency tools and information are available below.
             </Text>
+          </View>
+        </View>
+
+        <Text style={styles.sectionHeading}>Quick Access</Text>
+        <Text style={styles.sectionSub}>Access your emergency tools</Text>
+
+        <View style={styles.gridRow}>
+          <TouchableOpacity
+            style={styles.gridCard}
+            onPress={() => void handleFetchPlace()}
+          >
+            <View style={[styles.tileIconBox, { backgroundColor: '#EFF6FF' }]}>
+              <Text style={styles.tileIcon}>📍</Text>
+            </View>
+            <Text style={styles.tileTitle}>Location</Text>
+            <Text style={styles.tileDesc}>View your current location</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.gridCard}
+            onPress={() => void handleCapturePhoto()}
+          >
+            <View style={[styles.tileIconBox, { backgroundColor: '#FDF2F8' }]}>
+              <Text style={styles.tileIcon}>📷</Text>
+            </View>
+            <Text style={styles.tileTitle}>Evidence</Text>
+            <Text style={styles.tileDesc}>Capture emergency evidence</Text>
           </TouchableOpacity>
         </View>
 
-        <EmergencyContact
-          name={`${activeReporter} (Blood Type: O+)`}
-          phone="09171234567"
-          relationship="Primary Emergency Contact"
-          onCall={(phone: string) => callEmergencyContact(phone)}
-          onSms={(phone: string) =>
-            smsEmergencyContact(
-              phone,
-              activeReporter,
-              alertType || 'SOS Emergency',
-              placeInput || 'Any place'
-            )
-          }
-        />
+        <View style={styles.gridRow}>
+          <TouchableOpacity
+            style={styles.gridCard}
+            onPress={() => void handleFetchPlace()}
+          >
+            <View style={[styles.tileIconBox, { backgroundColor: '#FEF9C3' }]}>
+              <Text style={styles.tileIcon}>📱</Text>
+            </View>
+            <Text style={styles.tileTitle}>Sensors</Text>
+            <Text style={styles.tileDesc}>Monitor device movement</Text>
+          </TouchableOpacity>
 
-        <StatusCard
-          title="Accelerometer & Gyroscope Sensors"
-          value={
-            sensorReading.sensorAvailable
-              ? `${sensorReading.magnitude} g | Gyro: ${sensorReading.gyroMagnitude} rad/s — ${
-                  sensorReading.motionAlert ? 'HIGH MOTION ALERT' : 'Normal'
-                }`
-              : 'Sensor unavailable on this device/browser (Fallback active)'
-          }
-          variant={sensorReading.motionAlert ? 'danger' : 'safe'}
-        />
+          <TouchableOpacity
+            style={styles.gridCard}
+            onPress={() => scrollRef.current?.scrollToEnd({ animated: true })}
+          >
+            <View style={[styles.tileIconBox, { backgroundColor: '#ECFDF5' }]}>
+              <Text style={styles.tileIcon}>📁</Text>
+            </View>
+            <Text style={styles.tileTitle}>Incident Records</Text>
+            <Text style={styles.tileDesc}>View saved evidence and incident details</Text>
+          </TouchableOpacity>
+        </View>
 
-        <StatusCard
-          title="Location Permission & Place Status"
-          value={permissionInfo}
-          variant="neutral"
-        />
+        <Text style={styles.sectionHeading}>Emergency Assistance</Text>
+        <Text style={styles.sectionSub}>Get help quickly when you need it.</Text>
 
-        {!!error && (
-          <StatusCard
-            title="Database / Sync Notice"
-            value={error}
-            variant="danger"
-          />
-        )}
+        <View style={styles.whiteCard}>
+          <View style={styles.cardHeaderRow}>
+            <Text style={styles.shieldIconSmall}>🛡️</Text>
+            <View>
+              <Text style={styles.cardTitle}>Your Safety Status</Text>
+              <Text style={styles.smallMuted}>Check your emergency information</Text>
+            </View>
+          </View>
 
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>
-            {editingId ? `Update Alert #${editingId}` : 'Report Emergency Incident'}
+          <View style={styles.readyRow}>
+            <Text style={styles.greenDot}>●</Text>
+            <View>
+              <Text style={styles.readyTitle}>System Ready</Text>
+              <Text style={styles.smallMuted}>
+                Community Response is ready for use. ({permissionInfo})
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        <View style={styles.sosBox}>
+          <Text style={styles.sosPromptTitle}>🚨 Need Emergency Help?</Text>
+          <Text style={styles.sosPromptSub}>
+            Use the emergency button below if you need urgent assistance.
           </Text>
 
           <TextInput
             style={styles.input}
-            placeholder="Reporter Name (any name allowed)"
-            value={userName}
-            onChangeText={setUserName}
-          />
-
-          <TextInput
-            style={styles.input}
-            placeholder="Emergency Type (e.g. Medical, Fire, Flood, Earthquake)"
+            placeholder="Emergency Type (e.g. Medical Emergency, Fire)"
             value={alertType}
             onChangeText={setAlertType}
           />
 
-          <LocationCard
-            label="Enter Any Place (Google Location)"
+          <TextInput
+            style={styles.input}
+            placeholder="Location / Place (e.g. Balulang, Cagayan de Oro City)"
             value={placeInput}
             onChangeText={setPlaceInput}
-            onFetchGPS={() => void handleFetchPlace()}
-            loadingGPS={loadingPlace}
           />
-
-          {activeMapsUrl && (
-            <View style={styles.currentMapBox}>
-              <Text style={styles.placePreview}>Place: {placeInput}</Text>
-              <Text style={styles.mapLinkText} numberOfLines={1}>
-                Google Location: {activeMapsUrl}
-              </Text>
-              <TouchableOpacity
-                style={styles.mapBtn}
-                onPress={() => void openGoogleLocation(placeInput)}
-              >
-                <Text style={styles.btnText}>Go to Google Location</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-
-          <EmergencyButton
-            title={photoUri ? 'Retake Camera Evidence' : 'Capture Camera Evidence'}
-            onPress={() => void handleCapturePhoto()}
-            variant="secondary"
-          />
-
-          {photoUri && <Image source={{ uri: photoUri }} style={styles.photo} />}
 
           {editingId !== null && (
             <TextInput
               style={styles.input}
-              placeholder="Status (EMERGENCY / STANDBY / SAFE / RESOLVED)"
+              placeholder="Status (EMERGENCY / STANDBY / RESOLVED)"
               value={statusText}
               onChangeText={setStatusText}
             />
           )}
 
-          <EmergencyButton
-            title={editingId !== null ? 'UPDATE ALERT' : 'SEND SOS & SAVE RECORD'}
-            onPress={handleSave}
-            variant={editingId !== null ? 'warning' : 'danger'}
-            loading={submitting}
-          />
-        </View>
-
-        <View style={styles.listHeaderRow}>
-          <Text style={styles.sectionTitle}>
-            Saved Emergency Records ({alerts.length})
-          </Text>
           <TouchableOpacity
-            style={styles.refreshBtn}
-            onPress={() => dispatch(fetchAlertsRequest())}
+            style={styles.sosBtn}
+            onPress={handleSendSos}
+            disabled={submitting}
           >
-            <Text style={styles.btnText}>Refresh DB</Text>
+            <Text style={styles.sosBtnText}>
+              {submitting
+                ? 'SAVING...'
+                : editingId !== null
+                ? '🚨 UPDATE EMERGENCY ALERT'
+                : '🚨 EMERGENCY SOS'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.call911Box}
+            onPress={() => void Linking.openURL('tel:911')}
+          >
+            <Text style={styles.call911Text}>For immediate danger, call 911.</Text>
           </TouchableOpacity>
         </View>
 
-        {loading ? (
-          <ActivityIndicator size="large" color="#DC2626" />
-        ) : (
-          alerts.map((item: EmergencyAlert) => {
-            const itemMapsUrl = buildGoogleLocationUrl(item.location);
-            return (
-              <View key={String(item.id)} style={styles.alertCard}>
-                <View style={styles.alertHeader}>
-                  <Text style={styles.alertTitle}>{item.alert_type}</Text>
-                  <Text style={styles.badge}>{item.status || 'EMERGENCY'}</Text>
+        <Text style={styles.sectionHeading}>Your Information</Text>
+        <Text style={styles.sectionSub}>Emergency details and records</Text>
+
+        <View style={styles.whiteCard}>
+          <Text style={styles.microLabel}>LOCATION</Text>
+          <Text style={styles.cardTitle}>📍 Location Service</Text>
+          <Text style={styles.smallMuted}>
+            Place: {placeInput || 'Detecting or enter any place'}
+          </Text>
+          {!!activeMapsUrl && (
+            <TouchableOpacity
+              style={styles.secondaryBtn}
+              onPress={() => void openGoogleLocation(placeInput)}
+            >
+              <Text style={styles.secondaryBtnText}>Open in Google Location</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        <View style={styles.whiteCard}>
+          <Text style={styles.microLabel}>EMERGENCY CONTACTS</Text>
+          <Text style={styles.cardTitle}>👥 Trusted People</Text>
+          <Text style={styles.smallMuted}>
+            People you can contact during an emergency.
+          </Text>
+
+          {trustedContacts.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <Text style={styles.emptyTitle}>No contact added</Text>
+              <Text style={styles.smallMuted}>
+                Add a family member, friend, or trusted person.
+              </Text>
+            </View>
+          ) : (
+            trustedContacts.map((c) => (
+              <View key={c.id} style={styles.contactRow}>
+                <View style={styles.headerTextCol}>
+                  <Text style={styles.contactName}>{c.name}</Text>
+                  <Text style={styles.smallMuted}>
+                    {c.phone} • {c.relationship}
+                  </Text>
                 </View>
-                <Text style={styles.meta}>Place: {item.location}</Text>
-                {itemMapsUrl && (
-                  <>
-                    <Text style={styles.mapLinkText} numberOfLines={1}>
-                      Google Location: {itemMapsUrl}
-                    </Text>
-                    <TouchableOpacity
-                      style={styles.mapBtn}
-                      onPress={() => void openGoogleLocation(item.location)}
-                    >
-                      <Text style={styles.btnText}>Go to Google Location</Text>
-                    </TouchableOpacity>
-                  </>
-                )}
-                <Text style={styles.date}>
-                  Reported: {formatAlertDate(item.created_at)}
-                </Text>
-                <View style={styles.row}>
-                  <TouchableOpacity
-                    style={styles.editBtn}
-                    onPress={() => {
-                      setEditingId(Number(item.id));
-                      setAlertType(item.alert_type);
-                      setPlaceInput(item.location);
-                      setStatusText(item.status || 'EMERGENCY');
-                    }}
-                  >
-                    <Text style={styles.btnText}>Edit / Resolve</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.delBtn}
-                    onPress={() => dispatch(deleteAlertRequest(Number(item.id)))}
-                  >
-                    <Text style={styles.btnText}>Delete</Text>
-                  </TouchableOpacity>
-                </View>
+                <TouchableOpacity
+                  style={styles.smallActionBtn}
+                  onPress={() => callEmergencyContact(c.phone)}
+                >
+                  <Text style={styles.smallActionText}>Call</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.smallActionBtnAlt}
+                  onPress={() =>
+                    smsEmergencyContact(
+                      c.phone,
+                      displayName,
+                      alertType,
+                      placeInput || 'Current Location'
+                    )
+                  }
+                >
+                  <Text style={styles.smallActionText}>SMS</Text>
+                </TouchableOpacity>
               </View>
-            );
-          })
-        )}
+            ))
+          )}
+
+          {showAddContact && (
+            <View style={styles.addContactForm}>
+              <TextInput
+                style={styles.input}
+                placeholder="Contact Name"
+                value={contactName}
+                onChangeText={setContactName}
+              />
+              <TextInput
+                style={styles.input}
+                placeholder="Phone Number (09XXXXXXXXX)"
+                keyboardType="phone-pad"
+                value={contactPhone}
+                onChangeText={setContactPhone}
+              />
+              <TextInput
+                style={styles.input}
+                placeholder="Relationship (e.g. Parent, Friend)"
+                value={contactRelation}
+                onChangeText={setContactRelation}
+              />
+              <TouchableOpacity
+                style={styles.saveContactBtn}
+                onPress={handleAddContact}
+              >
+                <Text style={styles.saveContactText}>Save Trusted Contact</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          <TouchableOpacity
+            style={styles.addContactBtn}
+            onPress={() => setShowAddContact((prev) => !prev)}
+          >
+            <Text style={styles.addContactBtnText}>
+              {showAddContact ? 'Close Contact Form' : '+ Add Emergency Contact'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.whiteCard}>
+          <Text style={styles.cardTitle}>📷 Emergency Evidence</Text>
+          <Text style={styles.smallMuted}>
+            Capture photos or videos that may help document an emergency.
+          </Text>
+          {photoUri && (
+            <Image source={{ uri: photoUri }} style={styles.evidenceImg} />
+          )}
+          <TouchableOpacity
+            style={styles.secondaryBtn}
+            onPress={() => void handleCapturePhoto()}
+          >
+            <Text style={styles.secondaryBtnText}>
+              {photoUri ? 'Retake Photo Evidence' : 'Capture Photo Evidence'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.reminderBox}>
+          <Text style={styles.reminderTitle}>🚨 Emergency Reminder</Text>
+          <Text style={styles.reminderSub}>
+            If you are in immediate danger, contact local emergency services.
+          </Text>
+        </View>
+
+        <View style={styles.whiteCard}>
+          <View style={styles.recordsHeader}>
+            <Text style={styles.cardTitle}>
+              Saved Emergency Records ({alerts.length})
+            </Text>
+            <TouchableOpacity
+              style={styles.refreshBtn}
+              onPress={() => dispatch(fetchAlertsRequest())}
+            >
+              <Text style={styles.refreshText}>Refresh</Text>
+            </TouchableOpacity>
+          </View>
+
+          <Text style={styles.smallMuted}>
+            Sensor: {sensorReading.magnitude} g | Gyro:{' '}
+            {sensorReading.gyroMagnitude ?? 0} rad/s
+          </Text>
+
+          {!!error && <Text style={styles.errorText}>{error}</Text>}
+
+          {loading ? (
+            <ActivityIndicator size="small" color="#B91C1C" />
+          ) : (
+            alerts.map((item: EmergencyAlert) => {
+              const row = item as AlertRowWithReporter;
+              const reporterLabel =
+                row.userName || row.user_name || displayName;
+              return (
+                <View key={String(item.id)} style={styles.recordItem}>
+                  <View style={styles.recordTop}>
+                    <Text style={styles.recordType}>{item.alert_type}</Text>
+                    <Text style={styles.statusTag}>
+                      {item.status || 'EMERGENCY'}
+                    </Text>
+                  </View>
+                  <Text style={styles.recordMeta}>
+                    Reporter: {reporterLabel}
+                  </Text>
+                  <Text style={styles.recordMeta}>Place: {item.location}</Text>
+                  <Text style={styles.recordDate}>
+                    {formatAlertDate(item.created_at)}
+                  </Text>
+                  <View style={styles.recordActions}>
+                    <TouchableOpacity
+                      style={styles.editBtn}
+                      onPress={() => {
+                        setEditingId(item.id);
+                        setAlertType(item.alert_type);
+                        setPlaceInput(item.location);
+                        setStatusText(item.status || 'EMERGENCY');
+                      }}
+                    >
+                      <Text style={styles.actionBtnText}>Edit</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.delBtn}
+                      onPress={() => dispatch(deleteAlertRequest(item.id))}
+                    >
+                      <Text style={styles.actionBtnText}>Delete</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              );
+            })
+          )}
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F3F4F6' },
-  content: { padding: 16, paddingTop: 28 },
-  topHeaderCard: {
-    backgroundColor: '#FFFFFF',
-    padding: 14,
+  safeArea: { flex: 1, backgroundColor: '#F8FAFC' },
+  container: { padding: 18, paddingTop: 22, paddingBottom: 40 },
+  backBtn: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#FEE2E2',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: 10,
     marginBottom: 14,
+  },
+  backBtnText: { color: '#991B1B', fontWeight: '700', fontSize: 13 },
+  headerRow: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
-  },
-  headerTextWrap: { flex: 1 },
-  title: { fontSize: 18, fontWeight: '700', color: '#991B1B' },
-  sessionText: {
-    fontSize: 12,
-    color: '#0F766E',
-    fontWeight: '600',
-    marginTop: 3,
-  },
-  logoutBtn: {
-    backgroundColor: '#111827',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 6,
-  },
-  card: {
-    backgroundColor: '#FFFFFF',
-    padding: 16,
-    borderRadius: 10,
+    alignItems: 'flex-start',
     marginBottom: 16,
   },
-  cardTitle: {
+  headerTextCol: { flex: 1 },
+  topLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#B91C1C',
+    letterSpacing: 1,
+    marginBottom: 4,
+  },
+  welcomeTitle: { fontSize: 26, fontWeight: '800', color: '#0F172A' },
+  dashboardSub: { fontSize: 18, fontWeight: '700', color: '#1E293B', marginTop: 2 },
+  smallMuted: { fontSize: 12, color: '#64748B', marginTop: 2, lineHeight: 17 },
+  sirenBadge: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: '#FEE2E2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sirenIcon: { fontSize: 22 },
+  redBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#B91C1C',
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 22,
+  },
+  bannerIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  bannerIcon: { fontSize: 20 },
+  bannerTextCol: { flex: 1 },
+  bannerTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
+  bannerSub: { color: '#FEE2E2', fontSize: 12, marginTop: 2 },
+  sectionHeading: { fontSize: 20, fontWeight: '800', color: '#0F172A' },
+  sectionSub: { fontSize: 13, color: '#64748B', marginBottom: 12 },
+  gridRow: { flexDirection: 'row', gap: 12, marginBottom: 12 },
+  gridCard: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  tileIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 10,
+  },
+  tileIcon: { fontSize: 18 },
+  tileTitle: { fontSize: 15, fontWeight: '700', color: '#0F172A' },
+  tileDesc: { fontSize: 12, color: '#64748B', marginTop: 3 },
+  whiteCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 14,
+  },
+  cardHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
+  shieldIconSmall: { fontSize: 20 },
+  cardTitle: { fontSize: 16, fontWeight: '700', color: '#0F172A' },
+  readyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#F8FAFC',
+    padding: 12,
+    borderRadius: 12,
+  },
+  greenDot: { color: '#16A34A', fontSize: 14 },
+  readyTitle: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
+  sosBox: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 22,
+  },
+  sosPromptTitle: {
+    textAlign: 'center',
     fontSize: 17,
-    fontWeight: '700',
-    color: '#111827',
+    fontWeight: '800',
+    color: '#991B1B',
+  },
+  sosPromptSub: {
+    textAlign: 'center',
+    fontSize: 12,
+    color: '#991B1B',
+    marginTop: 4,
     marginBottom: 12,
   },
   input: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#D1D5DB',
-    borderRadius: 8,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
     padding: 11,
-    marginBottom: 12,
-    fontSize: 14,
-  },
-  currentMapBox: {
-    marginBottom: 12,
-    padding: 10,
-    backgroundColor: '#EFF6FF',
-    borderRadius: 8,
-  },
-  placePreview: {
     fontSize: 13,
-    fontWeight: '700',
-    color: '#111827',
+    color: '#0F172A',
+    marginBottom: 10,
   },
-  mapLinkText: {
-    fontSize: 11,
-    color: '#1D4ED8',
-    marginTop: 4,
-  },
-  mapBtn: {
-    marginTop: 6,
-    alignSelf: 'flex-start',
-    backgroundColor: '#0F766E',
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 6,
-  },
-  photo: { width: '100%', height: 170, borderRadius: 8, marginBottom: 12 },
-  listHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  sosBtn: {
+    backgroundColor: '#DC2626',
+    paddingVertical: 15,
+    borderRadius: 14,
     alignItems: 'center',
     marginBottom: 10,
   },
-  sectionTitle: { fontSize: 16, fontWeight: '700', color: '#111827' },
+  sosBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800', letterSpacing: 0.5 },
+  call911Box: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#FEE2E2',
+  },
+  call911Text: { color: '#991B1B', fontWeight: '700', fontSize: 13 },
+  microLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#64748B',
+    letterSpacing: 0.8,
+    marginBottom: 2,
+  },
+  emptyBox: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    padding: 14,
+    marginTop: 10,
+    marginBottom: 12,
+  },
+  emptyTitle: { fontSize: 14, fontWeight: '700', color: '#1E293B' },
+  addContactForm: { marginTop: 10, marginBottom: 6 },
+  saveContactBtn: {
+    backgroundColor: '#0F766E',
+    paddingVertical: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  saveContactText: { color: '#FFFFFF', fontWeight: '700', fontSize: 12 },
+  addContactBtn: {
+    backgroundColor: '#B91C1C',
+    paddingVertical: 13,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginTop: 6,
+  },
+  addContactBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
+  contactRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  contactName: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
+  smallActionBtn: {
+    backgroundColor: '#16A34A',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  smallActionBtnAlt: {
+    backgroundColor: '#2563EB',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  smallActionText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  secondaryBtn: {
+    backgroundColor: '#0F172A',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    marginTop: 10,
+  },
+  secondaryBtnText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  evidenceImg: { width: '100%', height: 160, borderRadius: 12, marginTop: 10 },
+  reminderBox: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 16,
+  },
+  reminderTitle: { fontSize: 14, fontWeight: '800', color: '#991B1B' },
+  reminderSub: { fontSize: 12, color: '#991B1B', marginTop: 3 },
+  recordsHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
   refreshBtn: {
     backgroundColor: '#0F766E',
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
   },
-  alertCard: {
-    backgroundColor: '#FFFFFF',
-    padding: 14,
-    borderRadius: 10,
-    marginBottom: 10,
-    borderLeftWidth: 4,
-    borderLeftColor: '#DC2626',
+  refreshText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  errorText: { color: '#DC2626', fontSize: 12, marginTop: 6 },
+  recordItem: {
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    paddingTop: 10,
+    marginTop: 10,
   },
-  alertHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  alertTitle: { fontSize: 15, fontWeight: '700', color: '#111827' },
-  badge: {
-    fontSize: 11,
-    fontWeight: '700',
+  recordTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  recordType: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
+  statusTag: {
+    fontSize: 10,
+    fontWeight: '800',
     color: '#991B1B',
     backgroundColor: '#FEE2E2',
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 4,
+    borderRadius: 6,
   },
-  meta: { fontSize: 13, color: '#374151', marginTop: 4 },
-  date: { fontSize: 12, color: '#6B7280', marginTop: 4 },
-  row: { flexDirection: 'row', gap: 10, marginTop: 10 },
+  recordMeta: { fontSize: 12, color: '#334155', marginTop: 3 },
+  recordDate: { fontSize: 11, color: '#64748B', marginTop: 3 },
+  recordActions: { flexDirection: 'row', gap: 8, marginTop: 8 },
   editBtn: {
     backgroundColor: '#2563EB',
-    paddingVertical: 6,
     paddingHorizontal: 12,
-    borderRadius: 6,
+    paddingVertical: 6,
+    borderRadius: 8,
   },
   delBtn: {
-    backgroundColor: '#6B7280',
-    paddingVertical: 6,
+    backgroundColor: '#64748B',
     paddingHorizontal: 12,
-    borderRadius: 6,
+    paddingVertical: 6,
+    borderRadius: 8,
   },
-  btnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 12 },
+  actionBtnText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
 });

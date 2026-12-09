@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   SafeAreaView,
   View,
@@ -6,242 +6,194 @@ import {
   TextInput,
   TouchableOpacity,
   StyleSheet,
+  ScrollView,
   Alert,
-  ActivityIndicator,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import {
-  getCurrentSupabaseUser,
-  loginWithSupabase,
-  registerWithSupabase,
-} from '../services/emergencyService';
-import { EmergencyButton } from '../components/EmergencyButton';
 
-export default function LoginScreen() {
+export default function WelcomeScreen() {
   const router = useRouter();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [reporterName, setReporterName] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [checkingSession, setCheckingSession] = useState(true);
+  const [fullName, setFullName] = useState('');
 
-  useEffect(() => {
-    let active = true;
-    getCurrentSupabaseUser().then((user) => {
-      if (!active) return;
-      setCheckingSession(false);
-      if (user.email) {
-        const displayName =
-          reporterName.trim() || user.email.split('@')[0] || 'Responder';
-        router.replace({
-          pathname: '/dashboard',
-          params: {
-            userEmail: user.email,
-            userName: displayName,
-          },
-        });
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [router, reporterName]);
+  const handleGetStarted = () => {
+    const cleanName = fullName.trim();
+    if (!cleanName) {
+      Alert.alert('Full Name Required', 'Please enter your full name to continue.');
+      return;
+    }
 
-  const goToSecondDashboard = (activeEmail: string) => {
-    const resolvedName =
-      reporterName.trim() ||
-      (activeEmail.includes('@') ? activeEmail.split('@')[0] : activeEmail) ||
-      'Responder';
-
-    router.replace({
+    router.push({
       pathname: '/dashboard',
-      params: {
-        userEmail: activeEmail,
-        userName: resolvedName,
-      },
+      params: { userName: cleanName },
     });
   };
-
-  const handleLogin = async () => {
-    if (!email.trim() || !password.trim()) {
-      Alert.alert('Login Required', 'Please enter your email and password.');
-      return;
-    }
-    setLoading(true);
-    const res = await loginWithSupabase(email, password);
-    setLoading(false);
-
-    if (res.error) {
-      Alert.alert('Login Failed', res.error);
-      return;
-    }
-
-    setPassword('');
-    goToSecondDashboard(res.userEmail);
-  };
-
-  const handleRegister = async () => {
-    if (!email.trim() || !password.trim()) {
-      Alert.alert(
-        'Register Required',
-        'Please enter an email and password (at least 6 characters).'
-      );
-      return;
-    }
-    setLoading(true);
-    const res = await registerWithSupabase(email, password);
-    setLoading(false);
-
-    if (res.error) {
-      Alert.alert('Register Failed', res.error);
-      return;
-    }
-
-    setPassword('');
-    Alert.alert('Account Ready', `Signed in as ${res.userEmail}`);
-    goToSecondDashboard(res.userEmail);
-  };
-
-  if (checkingSession) {
-    return (
-      <SafeAreaView style={styles.centerContainer}>
-        <ActivityIndicator size="large" color="#DC2626" />
-        <Text style={styles.helperText}>Checking session...</Text>
-      </SafeAreaView>
-    );
-  }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.card}>
-        <Text style={styles.badge}>GROUP 6 • IT313 FINAL PIT</Text>
-        <Text style={styles.title}>Community Emergency Response Assistant</Text>
-        <Text style={styles.subtitle}>
-          Enter any name or sign in with your account to open the Dashboard
+    <SafeAreaView style={styles.safeArea}>
+      <ScrollView contentContainerStyle={styles.container}>
+        <View style={styles.topPill}>
+          <Text style={styles.topPillText}>● COMMUNITY SAFETY</Text>
+        </View>
+
+        <Text style={styles.kicker}>WELCOME TO</Text>
+        <Text style={styles.brandBlack}>Community</Text>
+        <Text style={styles.brandRed}>Response</Text>
+
+        <Text style={styles.lead}>
+          Stay prepared, stay connected, and keep your emergency information ready when you need it most.
         </Text>
 
-        <TextInput
-          style={styles.input}
-          placeholder="Your Name (any name allowed)"
-          value={reporterName}
-          onChangeText={setReporterName}
-        />
-
-        <TextInput
-          style={styles.input}
-          placeholder="Email Address"
-          autoCapitalize="none"
-          keyboardType="email-address"
-          value={email}
-          onChangeText={setEmail}
-        />
-
-        <TextInput
-          style={styles.input}
-          placeholder="Password"
-          secureTextEntry
-          value={password}
-          onChangeText={setPassword}
-        />
-
-        <View style={styles.row}>
-          <TouchableOpacity
-            style={styles.loginBtn}
-            onPress={() => void handleLogin()}
-            disabled={loading}
-          >
-            <Text style={styles.btnText}>
-              {loading ? 'Signing in...' : 'LOGIN'}
+        <View style={styles.infoCard}>
+          <View style={styles.iconBadgeBlue}>
+            <Text style={styles.shieldIcon}>🛡️</Text>
+          </View>
+          <View style={styles.infoTextWrap}>
+            <Text style={styles.infoTitle}>Your Safety Matters</Text>
+            <Text style={styles.infoDesc}>
+              Keep your emergency details and trusted contacts organized in one place.
             </Text>
-          </TouchableOpacity>
+          </View>
+        </View>
+
+        <View style={styles.formCard}>
+          <Text style={styles.formTitle}>Let&apos;s get started</Text>
+          <Text style={styles.formSubtitle}>What should we call you?</Text>
+
+          <Text style={styles.fieldLabel}>FULL NAME</Text>
+          <View style={styles.inputBox}>
+            <Text style={styles.inputIcon}>👤</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Enter your full name"
+              placeholderTextColor="#94A3B8"
+              value={fullName}
+              onChangeText={setFullName}
+              onSubmitEditing={handleGetStarted}
+            />
+          </View>
 
           <TouchableOpacity
-            style={styles.registerBtn}
-            onPress={() => void handleRegister()}
-            disabled={loading}
+            style={styles.primaryBtn}
+            onPress={handleGetStarted}
+            activeOpacity={0.85}
           >
-            <Text style={styles.btnText}>REGISTER</Text>
+            <Text style={styles.primaryBtnText}>Get Started  →</Text>
           </TouchableOpacity>
         </View>
-
-        <View style={styles.demoBox}>
-          <EmergencyButton
-            title="CONTINUE TO DASHBOARD"
-            onPress={() => {
-              const fallbackLabel =
-                reporterName.trim() || email.trim() || 'Guest User';
-              goToSecondDashboard(email.trim() || fallbackLabel);
-            }}
-            variant="secondary"
-          />
-        </View>
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#F3F4F6',
+  safeArea: { flex: 1, backgroundColor: '#F8FAFC' },
+  container: { padding: 20, paddingTop: 28, paddingBottom: 40 },
+  topPill: {
+    alignSelf: 'center',
+    backgroundColor: '#DCFCE7',
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    marginBottom: 18,
   },
-  helperText: { marginTop: 10, color: '#374151', fontSize: 13 },
-  container: {
-    flex: 1,
-    justifyContent: 'center',
-    backgroundColor: '#F3F4F6',
-    padding: 18,
-  },
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: 20,
-    borderTopWidth: 5,
-    borderTopColor: '#DC2626',
-  },
-  badge: {
+  topPillText: {
+    color: '#15803D',
     fontSize: 11,
     fontWeight: '700',
-    color: '#0F766E',
-    marginBottom: 6,
+    letterSpacing: 0.6,
   },
-  title: {
-    fontSize: 21,
+  kicker: {
+    textAlign: 'center',
+    fontSize: 12,
     fontWeight: '700',
-    color: '#991B1B',
+    color: '#64748B',
+    letterSpacing: 2,
+    marginBottom: 4,
   },
-  subtitle: {
-    fontSize: 13,
-    color: '#4B5563',
-    marginTop: 4,
+  brandBlack: {
+    textAlign: 'center',
+    fontSize: 38,
+    fontWeight: '800',
+    color: '#0F172A',
+    lineHeight: 42,
+  },
+  brandRed: {
+    textAlign: 'center',
+    fontSize: 38,
+    fontWeight: '800',
+    color: '#C81E1E',
+    lineHeight: 44,
+    marginBottom: 12,
+  },
+  lead: {
+    textAlign: 'center',
+    fontSize: 14,
+    color: '#64748B',
+    lineHeight: 21,
+    marginBottom: 20,
+    paddingHorizontal: 8,
+  },
+  infoCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 18,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  iconBadgeBlue: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  shieldIcon: { fontSize: 20 },
+  infoTextWrap: { flex: 1 },
+  infoTitle: { fontSize: 15, fontWeight: '700', color: '#0F172A' },
+  infoDesc: { fontSize: 13, color: '#64748B', marginTop: 2, lineHeight: 18 },
+  formCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  formTitle: { fontSize: 20, fontWeight: '800', color: '#0F172A' },
+  formSubtitle: { fontSize: 13, color: '#64748B', marginTop: 2, marginBottom: 16 },
+  fieldLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#334155',
+    letterSpacing: 0.8,
+    marginBottom: 8,
+  },
+  inputBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    paddingHorizontal: 12,
     marginBottom: 16,
   },
+  inputIcon: { fontSize: 16, marginRight: 8 },
   input: {
-    backgroundColor: '#F9FAFB',
-    borderWidth: 1,
-    borderColor: '#D1D5DB',
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 12,
-    fontSize: 14,
-  },
-  row: { flexDirection: 'row', gap: 10, marginTop: 4 },
-  loginBtn: {
-    flex: 2,
-    backgroundColor: '#DC2626',
-    paddingVertical: 12,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  registerBtn: {
     flex: 1,
-    backgroundColor: '#0F766E',
     paddingVertical: 12,
-    borderRadius: 8,
+    fontSize: 14,
+    color: '#0F172A',
+  },
+  primaryBtn: {
+    backgroundColor: '#B91C1C',
+    paddingVertical: 14,
+    borderRadius: 12,
     alignItems: 'center',
   },
-  btnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 12 },
-  demoBox: { marginTop: 14 },
+  primaryBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
 });
