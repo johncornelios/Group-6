@@ -44,8 +44,12 @@ example
 
 .idea/
 emergency-app-backup/
+<<<<<<< HEAD
 **/node_modules/
 # Environment variables
 .env
 .env.*
 !.env.example
+=======
+**/node_modules/
+>>>>>>> origin/cubacub
