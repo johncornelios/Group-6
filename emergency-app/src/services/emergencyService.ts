@@ -1,46 +1,19 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { EmergencyReport } from "./emergencyReportService";
+import { supabase } from "./supabase";
 
-export interface EmergencyContact {
-  id: string;
-  name: string;
-  phone: string;
-  relationship?: string;
-}
+export async function getEmergencyReports(): Promise<EmergencyReport[]> {
+  console.log("Fetching emergency reports from Supabase...");
 
-export interface EmergencyData {
-  contacts?: EmergencyContact[];
-  status?: string;
-  location?: any;
-  notes?: string;
-}
+  const { data, error } = await supabase
+    .from("emergency_reports")
+    .select("*")
+    .order("created_at", { ascending: false });
 
-const STORAGE_KEY = "@emergency_contacts";
-
-export async function getEmergencyData(): Promise<EmergencyData | null> {
-  try {
-    const jsonValue = await AsyncStorage.getItem(STORAGE_KEY);
-    return jsonValue != null ? JSON.parse(jsonValue) : null;
-  } catch (e) {
-    console.error("Error reading emergency data", e);
-    return null;
+  if (error) {
+    console.error("SUPABASE FETCH ERROR:", error.message);
+    throw error;
   }
-}
 
-export async function saveEmergencyData(data: EmergencyData): Promise<void> {
-  try {
-    const jsonValue = JSON.stringify(data);
-    await AsyncStorage.setItem(STORAGE_KEY, jsonValue);
-  } catch (e) {
-    console.error("Error saving emergency data", e);
-  }
-}
-
-export async function updateEmergencyStatus(status: string): Promise<void> {
-  try {
-    const existing = await getEmergencyData();
-    const updated = { ...existing, status };
-    await saveEmergencyData(updated);
-  } catch (e) {
-    console.error("Error updating emergency status", e);
-  }
+  console.log("SUPABASE FETCH SUCCESS:", data);
+  return (data ?? []) as EmergencyReport[];
 }
