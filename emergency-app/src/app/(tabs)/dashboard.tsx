@@ -51,10 +51,7 @@ export default function DashboardScreen() {
 
   return (
     <View style={styles.mainContainer}>
-      <StatusBar
-        barStyle="dark-content"
-        backgroundColor="#F8FAFC"
-      />
+      <StatusBar barStyle="dark-content" />
 
       <ScrollView
         style={styles.container}

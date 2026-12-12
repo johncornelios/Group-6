@@ -1,7 +1,7 @@
 
 import React from "react";
+import { StatusBar } from "expo-status-bar";
 import { Stack } from "expo-router";
-import { StatusBar } from "react-native";
 import { Provider } from "react-redux";
 
 import store from "../redux/store";
@@ -11,8 +11,7 @@ export default function RootLayout() {
     <Provider store={store}>
       <>
         <StatusBar
-          barStyle="dark-content"
-          backgroundColor="#F8FAFC"
+          style="dark"
         />
 
         <Stack
