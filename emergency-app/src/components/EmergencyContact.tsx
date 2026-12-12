@@ -16,10 +16,16 @@ import {
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect } from "expo-router";
 
-import type {
-  EmergencyContact as Contact,
-  EmergencyData,
-} from "../services/emergencyService";
+type Contact = {
+  id: string;
+  name: string;
+  phone: string;
+  relationship?: string;
+};
+
+type EmergencyData = {
+  contacts?: Contact[];
+};
 
 const STORAGE_KEY = "@emergency_contacts";
 

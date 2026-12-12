@@ -1,5 +1,6 @@
-
 import { supabase } from "./supabase";
+
+export type EvidenceItem = Record<string, unknown>;
 
 export interface EmergencyReport {
   id: string;
@@ -8,6 +9,7 @@ export interface EmergencyReport {
   location: any;
   notes: string | null;
   contacts: any[];
+  evidence?: EvidenceItem[];
   created_at: string;
 }
 
@@ -17,6 +19,7 @@ export interface NewEmergencyReport {
   location?: any;
   notes?: string;
   contacts?: any[];
+  evidence?: EvidenceItem[];
 }
 
 // CREATE: Save an emergency report
